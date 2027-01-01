@@ -265,10 +265,10 @@ class TelegramOAuthProvider(
         )
         with self._connect() as db:
             row = db.execute(
-                "SELECT payload, expires_at FROM oauth_codes WHERE code_hash=?",
-                (_digest(authorization_code.code),),
+                "DELETE FROM oauth_codes WHERE code_hash=? AND expires_at>? RETURNING payload, expires_at",
+                (_digest(authorization_code.code), now),
             ).fetchone()
-            if row is None or row["expires_at"] <= now:
+            if row is None:
                 raise TokenError("invalid_grant", "Authorization code was already used or expired")
             stored_payload = json.loads(row["payload"])
             stored = stored_payload["authorization_code"]
@@ -279,7 +279,6 @@ class TelegramOAuthProvider(
                 raise TokenError("invalid_grant", "Telegram account binding is missing")
             access_data.telegram_user_id = account_id
             refresh_data.telegram_user_id = account_id
-            db.execute("DELETE FROM oauth_codes WHERE code_hash=?", (_digest(authorization_code.code),))
             db.execute(
                 "INSERT INTO oauth_access_tokens(token_hash,payload,family_id,expires_at) VALUES (?,?,?,?)",
                 (_digest(access), access_data.model_dump_json(exclude={"token"}), family, now + 3600),
@@ -337,13 +336,12 @@ class TelegramOAuthProvider(
         )
         with self._connect() as db:
             row = db.execute(
-                "SELECT family_id, expires_at FROM oauth_refresh_tokens WHERE token_hash=?",
-                (_digest(refresh_token.token),),
+                "DELETE FROM oauth_refresh_tokens WHERE token_hash=? AND expires_at>? RETURNING family_id",
+                (_digest(refresh_token.token), now),
             ).fetchone()
-            if row is None or row["expires_at"] <= now:
+            if row is None:
                 raise TokenError("invalid_grant", "Refresh token was already used or expired")
             family = row["family_id"]
-            db.execute("DELETE FROM oauth_refresh_tokens WHERE token_hash=?", (_digest(refresh_token.token),))
             db.execute("DELETE FROM oauth_access_tokens WHERE family_id=?", (family,))
             db.execute(
                 "INSERT INTO oauth_access_tokens(token_hash,payload,family_id,expires_at) VALUES (?,?,?,?)",
