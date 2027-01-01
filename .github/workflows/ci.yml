@@ -29,3 +29,5 @@ jobs:
           DATA_DIR: /tmp/tg-gateway-ci
           PYTHONPATH: src:vendor/fire162-telegram-mcp
         run: python -c "import gateway; from telegram_service import telegram_service; import inspect; assert 'bot_username' in inspect.signature(telegram_service.search_messages).parameters; assert 'text' in inspect.signature(telegram_service.send_message).parameters"
+      - name: Build production container image
+        run: docker build --tag telegram-agent-gateway:ci .
