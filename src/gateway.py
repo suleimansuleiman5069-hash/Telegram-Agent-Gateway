@@ -272,9 +272,9 @@ const statusBox=document.getElementById('status');
 const base=location.pathname.slice(0,location.pathname.lastIndexOf('/'));
 async function post(path,data){const r=await fetch(base+'/'+path+location.search,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});const j=await r.json();if(!r.ok&&r.status!==428)throw new Error(j.detail||j.error||'Request failed');return {status:r.status,data:j};}
 const resendButton=document.getElementById('resend');
-let qrPoll=null;
-document.getElementById('qrstart').onclick=async()=>{statusBox.textContent='Creating a Telegram QR login…';try{const r=await post('auth/qr/start',{});document.getElementById('phone').hidden=true;document.getElementById('qrstart').hidden=true;document.getElementById('qrbox').hidden=false;document.getElementById('qrimage').src=r.data.qr_data_url;statusBox.textContent='Scan the QR using Telegram → Settings → Devices → Link Desktop Device.';if(qrPoll)clearInterval(qrPoll);qrPoll=setInterval(async()=>{try{const s=await post('auth/qr/status',{});if(s.data.password_required){clearInterval(qrPoll);document.getElementById('qrbox').hidden=true;document.getElementById('password').hidden=false;statusBox.textContent='Telegram requires your two-step verification password.';}else if(s.data.connected){clearInterval(qrPoll);document.getElementById('qrbox').hidden=true;if(s.data.authorization_url){location.assign(s.data.authorization_url);return;}statusBox.textContent='Telegram connected. Return to Grok.';}else if(s.data.error){clearInterval(qrPoll);statusBox.textContent=s.data.error;}}catch(x){clearInterval(qrPoll);statusBox.textContent=x.message;}},1500);}catch(x){statusBox.textContent=x.message;}};
-document.getElementById('qrrefresh').onclick=async()=>{document.getElementById('qrrefresh').disabled=true;statusBox.textContent='Refreshing Telegram QR…';try{const r=await post('auth/qr/refresh',{});document.getElementById('qrimage').src=r.data.qr_data_url;statusBox.textContent='Scan the refreshed QR using Telegram → Settings → Devices → Link Desktop Device.';}catch(x){statusBox.textContent=x.message;}finally{document.getElementById('qrrefresh').disabled=false;}};
+let qrPoll=null;let qrVersion=0;
+document.getElementById('qrstart').onclick=async()=>{statusBox.textContent='Creating a Telegram QR login…';try{const r=await post('auth/qr/start',{});document.getElementById('phone').hidden=true;document.getElementById('qrstart').hidden=true;document.getElementById('qrbox').hidden=false;document.getElementById('qrimage').src=r.data.qr_data_url;qrVersion=r.data.qr_version||1;statusBox.textContent='Scan the QR using Telegram → Settings → Devices → Link Desktop Device.';if(qrPoll)clearInterval(qrPoll);qrPoll=setInterval(async()=>{try{const s=await post('auth/qr/status',{version:qrVersion});if(s.data.qr_data_url&&s.data.qr_version>qrVersion){document.getElementById('qrimage').src=s.data.qr_data_url;qrVersion=s.data.qr_version;statusBox.textContent='A fresh Telegram QR code is ready. Scan it now.';}if(s.data.password_required){clearInterval(qrPoll);document.getElementById('qrbox').hidden=true;document.getElementById('password').hidden=false;statusBox.textContent='Telegram requires your two-step verification password.';}else if(s.data.connected){clearInterval(qrPoll);document.getElementById('qrbox').hidden=true;if(s.data.authorization_url){location.assign(s.data.authorization_url);return;}statusBox.textContent='Telegram connected. Return to Grok.';}else if(s.data.error){clearInterval(qrPoll);statusBox.textContent=s.data.error;}}catch(x){clearInterval(qrPoll);statusBox.textContent=x.message;}},1500);}catch(x){statusBox.textContent=x.message;}};
+document.getElementById('qrrefresh').onclick=async()=>{document.getElementById('qrrefresh').disabled=true;statusBox.textContent='Refreshing Telegram QR…';try{const r=await post('auth/qr/refresh',{});document.getElementById('qrimage').src=r.data.qr_data_url;qrVersion=r.data.qr_version;statusBox.textContent='Scan the refreshed QR using Telegram → Settings → Devices → Link Desktop Device.';}catch(x){statusBox.textContent=x.message;}finally{document.getElementById('qrrefresh').disabled=false;}};
 function setResend(data){if(!data.next_delivery_type){resendButton.hidden=true;return;}resendButton.hidden=false;const wait=Math.max(0,Number(data.retry_after_seconds)||0);resendButton.disabled=wait>0;resendButton.textContent=wait>0?'Next delivery available in '+wait+' seconds':'Try next Telegram delivery method';if(wait>0)setTimeout(()=>{resendButton.disabled=false;resendButton.textContent='Try next Telegram delivery method';},wait*1000);}
 document.getElementById('phone').onsubmit=async e=>{e.preventDefault();statusBox.textContent='Requesting Telegram code…';try{const r=await post('auth/start',{phone:document.getElementById('number').value.trim()});document.getElementById('phone').hidden=true;document.getElementById('code').hidden=false;statusBox.textContent=r.data.message;setResend(r.data);}catch(x){statusBox.textContent=x.message;}};
 resendButton.onclick=async()=>{resendButton.disabled=true;statusBox.textContent='Requesting the next delivery method from Telegram…';try{const r=await post('auth/resend',{});statusBox.textContent=r.data.message;setResend(r.data);}catch(x){statusBox.textContent=x.message;resendButton.disabled=false;}};
@@ -432,14 +432,32 @@ async def auth_resend(request: Request) -> Response:
         details.append("Check the delivery channel above. Do not request repeated codes.")
         return JSONResponse({"ok":True,"message":"\n".join(details),"delivery_type":sent_type,"next_delivery_type":next_type,"retry_after_seconds":timeout})
 
+def _qr_data_url(qr: Any) -> str:
+    return "data:image/png;base64," + base64.b64encode(image_buffer.getvalue()).decode("ascii")
+
+
 async def _wait_qr_login(sid: str, state: dict[str, Any]) -> None:
     try:
-        await state["qr"].wait()
+        while pending.get(sid) is state:
+            try:
+                await state["qr"].wait()
+                break
+            except asyncio.TimeoutError:
+                if time.time() - state["created"] > 900:
+                    raise
+                await state["qr"].recreate()
+                state["qr_version"] = state.get("qr_version", 1) + 1
+                state["qr_data_url"] = _qr_data_url(state["qr"])
+                _audit("telegram.login.qr_auto_refreshed")
+        if pending.get(sid) is not state:
+            return
         authorization_url = await _finish_login(state)
         qr_results[sid] = {"connected": True, "authorization_url": authorization_url}
     except SessionPasswordNeededError:
         state["password_required"] = True
         _audit("telegram.login.qr_2fa_required")
+    except asyncio.CancelledError:
+        raise
     except Exception as exc:
         _audit("telegram.login.qr_failed", error_type=type(exc).__name__, rpc_code=getattr(exc, "code", None))
         logger.exception("Telegram QR login failed (type=%s)", type(exc).__name__)
@@ -485,12 +503,12 @@ async def auth_qr_start(request: Request) -> Response:
             _audit("telegram.login.qr_start_failed", error_type=type(exc).__name__, rpc_code=getattr(exc, "code", None))
             logger.exception("Telegram QR challenge creation failed (type=%s)", type(exc).__name__)
             return JSONResponse({"error":"Telegram could not create a QR challenge. Try again later."}, status_code=502)
-        state = {"sid":sid,"client":client,"created":time.time(),"oauth_state":oauth_state,"qr":qr,"attempts":0}
+        state = {"sid":sid,"client":client,"created":time.time(),"oauth_state":oauth_state,"qr":qr,"attempts":0,"qr_version":1}
+        state["qr_data_url"] = _qr_data_url(qr)
         pending[sid] = state
         state["qr_task"] = asyncio.create_task(_wait_qr_login(sid, state))
     _audit("telegram.login.qr_requested")
-    encoded = base64.b64encode(image_buffer.getvalue()).decode("ascii")
-    return JSONResponse({"ok":True,"qr_data_url":"data:image/png;base64,"+encoded,"expires_at":getattr(qr,"expires",None)})
+    return JSONResponse({"ok":True,"qr_data_url":state["qr_data_url"],"qr_version":state["qr_version"],"expires_at":getattr(qr,"expires",None)})
 
 
 async def auth_qr_refresh(request: Request) -> Response:
@@ -501,18 +519,25 @@ async def auth_qr_refresh(request: Request) -> Response:
         state = pending.get(sid)
         if not state or not state.get("qr") or state.get("password_required") or time.time()-state["created"] > 900:
             return JSONResponse({"error":"No active QR challenge to refresh. Start a new login."}, status_code=400)
+        task = state.get("qr_task")
+        if task and not task.done():
+            task.cancel()
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
         try:
             await state["qr"].recreate()
+            state["qr_version"] = state.get("qr_version", 0) + 1
+            state["qr_data_url"] = _qr_data_url(state["qr"])
             state["created"] = time.time()
-            image_buffer = io.BytesIO()
-            qrcode.make(state["qr"].url).save(image_buffer, format="PNG")
+            state["qr_task"] = asyncio.create_task(_wait_qr_login(sid, state))
         except Exception as exc:
             _audit("telegram.login.qr_refresh_failed", error_type=type(exc).__name__, rpc_code=getattr(exc, "code", None))
             logger.exception("Telegram QR refresh failed (type=%s)", type(exc).__name__)
             return JSONResponse({"error":"Telegram could not refresh the QR code. Try again later."}, status_code=502)
     _audit("telegram.login.qr_refreshed")
-    encoded = base64.b64encode(image_buffer.getvalue()).decode("ascii")
-    return JSONResponse({"ok":True,"qr_data_url":"data:image/png;base64,"+encoded})
+    return JSONResponse({"ok":True,"qr_data_url":state["qr_data_url"],"qr_version":state["qr_version"]})
 
 
 async def auth_qr_status(request: Request) -> Response:
@@ -527,7 +552,14 @@ async def auth_qr_status(request: Request) -> Response:
         return JSONResponse({"error":"QR login challenge expired. Start again."}, status_code=400)
     if state.get("password_required"):
         return JSONResponse({"password_required":True})
-    return JSONResponse({"pending":True})
+    try:
+        data = await request.json()
+    except Exception:
+        data = {}
+    client_version = data.get("version", 0)
+    if state.get("qr_version", 0) > client_version:
+        return JSONResponse({"pending":True,"qr_version":state["qr_version"],"qr_data_url":state["qr_data_url"]})
+    return JSONResponse({"pending":True,"qr_version":state.get("qr_version", 1)})
 
 
 async def auth_code(request: Request) -> Response:
