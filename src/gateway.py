@@ -15,6 +15,7 @@ from urllib.parse import urlparse
 from cryptography.fernet import Fernet, InvalidToken
 from dotenv import load_dotenv
 from mcp.server.fastmcp import FastMCP
+from mcp.server.transport_security import TransportSecuritySettings
 from playwright.async_api import async_playwright
 from starlette.middleware.cors import CORSMiddleware
 from starlette.requests import Request
@@ -88,6 +89,14 @@ mcp = FastMCP(
         "Never request login codes, passwords or session strings in chat. "
         "Read-only tools are available after login. Message sends and Mini App state changes are disabled by default. "
         "Never use this service for purchases, payments, transfers, trading, withdrawals, gifts, subscriptions or other financial actions."
+    ),
+    transport_security=TransportSecuritySettings(
+        enable_dns_rebinding_protection=True,
+        allowed_hosts=[
+            urlparse(PUBLIC_BASE_URL).netloc,
+            f"{urlparse(PUBLIC_BASE_URL).hostname}:*",
+        ],
+        allowed_origins=[PUBLIC_BASE_URL],
     ),
 )
 
