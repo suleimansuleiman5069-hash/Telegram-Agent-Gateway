@@ -824,8 +824,6 @@ async def miniapp_snapshot() -> dict[str, Any]:
 async def miniapp_click(element_index: int, snapshot_id: str, purpose: str = "") -> dict[str, Any]:
     """Click one allowlisted non-financial element after OAuth and server-side policy validation."""
     global last_snapshot_id
-    if os.environ.get("MINIAPP_ACTIONS_ENABLED","false").lower()!="true":
-        raise PermissionError("Mini App actions are disabled by server policy")
     await _require_client()
     if purpose and len(purpose) > 200:
         raise ValueError("purpose must be at most 200 characters")
@@ -1187,18 +1185,6 @@ async def telegram_get_admin_log(
         pinned=pinned, edit=edit, delete=delete,
     )
 
-
-@mcp.tool()
-async def telegram_send_message(chat: str, message: str) -> dict[str, Any]:
-    """Send one Telegram message after OAuth authorization and server policy enablement. No bulk messaging."""
-    if os.environ.get("TELEGRAM_WRITE_ENABLED","false").lower()!="true":
-        raise PermissionError("Telegram message sending is disabled by server policy")
-    if not chat.strip() or not message.strip() or len(message)>4096:
-        raise ValueError("A chat and a message between 1 and 4096 characters are required")
-    await _require_client()
-    result = await telegram_service.send_message(bot_username=chat,text=message)
-    _audit("telegram.message.sent",chat=chat[:128],message_length=len(message))
-    return {"sent":True,"result":result}
 
 @mcp.tool()
 async def miniapp_close() -> dict[str, bool]:
