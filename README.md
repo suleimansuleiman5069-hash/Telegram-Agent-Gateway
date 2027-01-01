@@ -24,13 +24,13 @@
 
 ## أدوات MCP الحالية
 
-- `telegram_get_auth_url` و`telegram_auth_status` و`telegram_logout`
+- `telegram_get_auth_url` و`telegram_auth_status`
 - `telegram_list_dialogs` و`telegram_search_messages` و`telegram_get_chat_history`
 - `telegram_open_mini_app` لاستخراج WebView الموثق وفتحه داخلياً دون كشف رابط الجلسة الموقّع
 - `miniapp_snapshot` لاكتشاف عناصر الواجهة وإصدار Snapshot ID مؤقت، و`miniapp_click` و`miniapp_fill` لتنفيذ تفاعل مربوط باللقطة، و`miniapp_close` لإغلاقها
 - `telegram_send_message`
 
-عمليات الكتابة وMini App actions معطلة افتراضياً بعلامات إعدادات الخادم. لا توجد أدوات دفع أو شراء أو تحويل أو تداول أو سحب أو تنفيذ كود Python عشوائي.
+عمليات الكتابة وMini App actions معطلة افتراضياً بعلامات إعدادات الخادم. واجهة xAI Remote MCP لا تدعم حالياً require_approval؛ لذلك لا تعتبر owner_approved بديلاً عن موافقة بشرية موثوقة. لا تفعّل أدوات التغيير إلا أثناء إشرافك المباشر. لا توجد أدوات دفع أو شراء أو تحويل أو تداول أو سحب أو تنفيذ كود Python عشوائي.
 
 ## البناء والتشغيل
 
