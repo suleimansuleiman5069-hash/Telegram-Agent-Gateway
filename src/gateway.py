@@ -310,7 +310,7 @@ async def miniapp_snapshot() -> dict[str, Any]:
           text:(e.innerText || e.textContent || '').trim().slice(0,180),
           type:e.getAttribute('type'), name:e.getAttribute('name'),
           placeholder:e.getAttribute('placeholder'), aria_label:e.getAttribute('aria-label'),
-          href:e.tagName==='A' ? e.getAttribute('href') : null,
+          href:e.tagName==='A' ? (() => { try { const u=new URL(e.href,location.href); return u.origin+u.pathname; } catch { return null; } })() : null,
           disabled:!!e.disabled || e.getAttribute('aria-disabled')==='true',
           visible:!!(e.offsetWidth || e.offsetHeight || e.getClientRects().length)
         }))"""
