@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import hashlib
+import html
 import inspect
 import keyword
 import logging
@@ -251,6 +252,7 @@ input{box-sizing:border-box;width:100%;padding:14px;border:1px solid #555;border
 button{margin-top:18px;width:100%;padding:14px;border:0;border-radius:10px;background:#d69a43;color:#111;font-weight:700;font-size:16px}
 #status{white-space:pre-wrap;margin-top:16px;color:#e8c98e}
 </style></head><body><main><h1>Connect your Telegram account</h1>
+<p>You are authorizing <strong>{{OAUTH_CLIENT}}</strong> to access your Telegram account with these permissions: {{OAUTH_SCOPES}}. Continue only if you initiated this connection in Grok.</p>
 <p>Enter your phone number, the code sent by Telegram and your optional two-step password on this page only. Never paste them into Grok or any chat.</p>
 <p>When Telegram selects “Telegram app”, check the verified Telegram service chat on this same account, including archived chats and notifications on every signed-in device. This is not an SMS request. Keep this page open while waiting.</p>
 <form id="phone"><label for="number">Phone number (international format)</label><input id="number" autocomplete="tel" placeholder="+213..." required><button>Send Telegram code</button></form>
@@ -303,10 +305,17 @@ async def _finish_login(state: dict[str, Any]) -> str | None:
 
 async def auth_page(request: Request) -> Response:
     oauth_state = request.query_params.get("oauth_state")
-    if oauth_state and not await oauth_provider.state_is_valid(oauth_state):
-        return JSONResponse({"error":"OAuth request expired or invalid. Reconnect from Grok."}, status_code=400)
+    client_label = "Direct gateway sign-in"
+    scopes_label = "Telegram account access"
+    if oauth_state:
+        context = await oauth_provider.state_context(oauth_state)
+        if not context:
+            return JSONResponse({"error":"OAuth request expired or invalid. Reconnect from Grok."}, status_code=400)
+        client_label = str(context.get("client_name") or "Registered MCP client")[:120]
+        scopes_label = ", ".join(context.get("scopes") or ["telegram"])
     sid = _sid(request) or secrets.token_urlsafe(32)
-    response = HTMLResponse(AUTH_HTML, headers={"Cache-Control":"no-store","Pragma":"no-cache","X-Frame-Options":"DENY","X-Content-Type-Options":"nosniff","Referrer-Policy":"no-referrer"})
+    page = AUTH_HTML.replace("{{OAUTH_CLIENT}}", html.escape(client_label)).replace("{{OAUTH_SCOPES}}", html.escape(scopes_label))
+    response = HTMLResponse(page, headers={"Cache-Control":"no-store","Pragma":"no-cache","X-Frame-Options":"DENY","X-Content-Type-Options":"nosniff","Referrer-Policy":"no-referrer"})
     response.set_cookie(AUTH_COOKIE, sid, httponly=True, secure=PUBLIC_BASE_URL.startswith("https://"), samesite="strict", max_age=900, path="/")
     return response
 
