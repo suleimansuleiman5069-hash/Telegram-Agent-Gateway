@@ -695,6 +695,104 @@ async def telegram_get_dialog_filters() -> list[dict[str, Any]]:
     return await telegram_service.get_dialog_filters()
 
 @mcp.tool()
+async def telegram_get_account_profile() -> dict[str, Any]:
+    """Read the authenticated account profile and security-relevant public flags; phone is masked."""
+    client = await _require_client()
+    me = await client.get_me()
+    phone = str(me.phone) if getattr(me, "phone", None) else ""
+    masked_phone = f"+{phone[:2]}{'*' * max(0, len(phone) - 6)}{phone[-4:]}" if len(phone) >= 6 else ("***" if phone else None)
+    return {
+        "user_id": str(me.id),
+        "username": me.username,
+        "first_name": me.first_name,
+        "last_name": me.last_name,
+        "phone_masked": masked_phone,
+        "is_premium": bool(getattr(me, "premium", False)),
+        "is_verified": bool(getattr(me, "verified", False)),
+        "is_scam": bool(getattr(me, "scam", False)),
+        "is_fake": bool(getattr(me, "fake", False)),
+        "is_bot": bool(getattr(me, "bot", False)),
+        "language_code": getattr(me, "lang_code", None),
+    }
+
+
+@mcp.tool()
+async def telegram_export_chat(chat: str, limit: int = 50, format: str = "markdown") -> dict[str, Any]:
+    """Export a bounded amount of chat history as Markdown or JSON for analysis; read-only."""
+    if not chat.strip() or len(chat) > 256:
+        raise ValueError("chat must contain 1..256 characters")
+    if not 1 <= limit <= 100:
+        raise ValueError("limit must be 1..100")
+    if format not in {"markdown", "json"}:
+        raise ValueError("format must be markdown or json")
+    await _require_client()
+    return await telegram_service.export_chat(bot_username=chat, limit=limit, format=format)
+
+
+@mcp.tool()
+async def telegram_wait_for(
+    chat: str,
+    text_contains: str | None = None,
+    after_message_id: int | None = None,
+    target_message_id: int | None = None,
+    wait_for_edit: bool = False,
+    timeout_seconds: int = 30,
+) -> dict[str, Any]:
+    """Wait for a matching incoming message or edit in one chat; does not send or modify anything."""
+    if not chat.strip() or len(chat) > 256:
+        raise ValueError("chat must contain 1..256 characters")
+    if text_contains is not None and len(text_contains) > 200:
+        raise ValueError("text_contains must be at most 200 characters")
+    if not 1 <= timeout_seconds <= 120:
+        raise ValueError("timeout_seconds must be 1..120")
+    await _require_client()
+    return await telegram_service.wait_for(
+        bot_username=chat,
+        text_contains=text_contains,
+        after_message_id=after_message_id,
+        target_message_id=target_message_id,
+        wait_for_edit=wait_for_edit,
+        timeout_seconds=timeout_seconds,
+    )
+
+
+@mcp.tool()
+async def telegram_get_admin_log(
+    chat: str,
+    limit: int = 50,
+    query: str | None = None,
+    join: bool | None = None,
+    leave: bool | None = None,
+    invite: bool | None = None,
+    ban: bool | None = None,
+    unban: bool | None = None,
+    kick: bool | None = None,
+    unkick: bool | None = None,
+    promote: bool | None = None,
+    demote: bool | None = None,
+    info: bool | None = None,
+    settings: bool | None = None,
+    pinned: bool | None = None,
+    edit: bool | None = None,
+    delete: bool | None = None,
+) -> list[dict[str, Any]]:
+    """Read a bounded administrative event log for a group or channel; no moderation changes are made."""
+    if not chat.strip() or len(chat) > 256:
+        raise ValueError("chat must contain 1..256 characters")
+    if not 1 <= limit <= 100:
+        raise ValueError("limit must be 1..100")
+    if query is not None and len(query) > 200:
+        raise ValueError("query must be at most 200 characters")
+    await _require_client()
+    return await telegram_service.get_admin_log(
+        chat_identifier=chat, limit=limit, query=query, join=join, leave=leave,
+        invite=invite, ban=ban, unban=unban, kick=kick, unkick=unkick,
+        promote=promote, demote=demote, info=info, settings=settings,
+        pinned=pinned, edit=edit, delete=delete,
+    )
+
+
+@mcp.tool()
 async def telegram_send_message(chat: str, message: str, owner_approved: bool = False) -> dict[str, Any]:
     """Send a single Telegram message. Server switch and owner approval required. No bulk messaging."""
     if os.environ.get("TELEGRAM_WRITE_ENABLED","false").lower()!="true":
