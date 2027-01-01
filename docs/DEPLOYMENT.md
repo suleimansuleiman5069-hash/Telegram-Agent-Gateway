@@ -2,7 +2,11 @@
 
 ## Hosting requirement
 
-The gateway needs a public Linux container host or VM with persistent storage, outbound MTProto connectivity, Chromium/Playwright, and inbound HTTPS. A Cloudflare Worker alone cannot host the persistent Telethon client and Chromium browser process. Cloudflare DNS/proxy may front a compatible host, but the application process must run on a container-capable machine.
+The gateway needs a public Linux container host or VM with persistent storage, outbound MTProto connectivity, Chromium/Playwright, and inbound HTTPS. A Cloudflare Worker alone cannot host the persistent Telethon client and Chromium browser process. Cloudflare Containers can run Linux images, but current pricing lists no free container compute; usage is included with the $5/month Workers Paid plan, and container disks are ephemeral by default unless snapshots or external persistence are configured. See https://developers.cloudflare.com/containers/platform/pricing/ and https://developers.cloudflare.com/containers/concepts/architecture/.
+
+## Zero-cost hosting candidate
+
+Oracle Cloud Infrastructure (OCI) Always Free currently documents an Ampere A1 allowance equivalent to 2 OCPUs and 12 GB RAM, plus 200 GB total block volume. This is enough capacity in principle for the gateway and Chromium on ARM64, but account verification normally requires a mobile number and a credit/debit card; availability of free VM capacity is not guaranteed, and idle instances may be reclaimed. The VM must be created in the account's home region. See https://docs.oracle.com/en-us/iaas/Content/FreeTier/freetier_topic-Always_Free_Resources.htm and https://docs.oracle.com/en-us/iaas/Content/FreeTier/freetier.htm. This is a candidate, not a provisioned host.
 
 ## Configuration
 
@@ -25,7 +29,7 @@ Grok MCP URL:
 
     https://DOMAIN/s/MCP_PATH_SECRET/mcp
 
-After connecting, call telegram_get_auth_url, open the returned page on your phone, and complete Telegram phone/code/2FA sign-in. Then call telegram_auth_status.
+After connecting, call telegram_get_auth_url, open the returned page on your phone, and complete Telegram phone/code/2FA sign-in. Then call telegram_auth_status. Grok Remote MCP accepts Streaming HTTP and SSE transports; the gateway uses Streamable HTTP. See https://docs.grok.com/developers/tools/remote-mcp.
 
 ## Verification still required
 
