@@ -346,9 +346,9 @@ def _validate_telegram_action(action_name: str, arguments: dict[str, Any]) -> tu
         if uses is not None and (not isinstance(uses, int) or not 1 <= uses <= 1000):
             raise ValueError("usage_limit must be between 1 and 1000")
     if action_name in {"click_inline_button", "click_reply_button"}:
-        label = str(args.get("button_text") or "").lower()
-        if not args.get("button_text") and args.get("button_index") is None:
-            raise ValueError("Specify button_text or button_index")
+        if not isinstance(args.get("button_text"), str) or not args["button_text"].strip():
+            raise ValueError("button_text is required so the owner can inspect the exact control")
+        label = args["button_text"].lower()
         if re.search(r"\b(?:pay|payment|purchase|buy|checkout|deposit|withdraw|transfer|trade|swap|stake|subscribe|wallet|crypto|token|approve|sign|claim|confirm)\b|شراء|دفع|سحب|تحويل|تداول|اشتراك|محفظة|تأكيد|توقيع", label, re.IGNORECASE):
             raise PermissionError("Financial, wallet and high-impact bot buttons are blocked")
     return method_name, args
