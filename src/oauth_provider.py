@@ -9,7 +9,7 @@ import time
 from pathlib import Path
 from contextlib import contextmanager
 from typing import Any
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlparse
 
 from cryptography.fernet import Fernet, InvalidToken
 from pydantic import AnyUrl
