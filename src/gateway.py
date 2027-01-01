@@ -109,7 +109,7 @@ mcp = FastMCP(
         "Browser MCP tools are exposed in this same endpoint with the web_ prefix when the browser service is healthy. "
         "Grok authorization uses OAuth 2.1 Authorization Code with PKCE. The owner completes Telegram phone, OTP and optional 2FA in the gateway browser page. "
         "Never request login codes, passwords or session strings in chat. "
-        "Read-only tools are available after login. Message sends and Mini App state changes are disabled by default. "
+        "Read-only tools are available after login. State-changing Telegram and Mini App actions require one-time owner approval in the authenticated browser. "
         "Never use this service for purchases, payments, transfers, trading, withdrawals, gifts, subscriptions or other financial actions."
     ),
     auth=AuthSettings(
