@@ -904,6 +904,20 @@ async def telegram_action_status(action_id: str) -> dict[str, Any]:
 
 
 @mcp.tool()
+async def telegram_list_supported_actions() -> list[dict[str, Any]]:
+    """List the exact Telegram action allowlist and required/optional argument names."""
+    return [
+        {
+            "action": name,
+            "required_arguments": sorted(required),
+            "optional_arguments": sorted(allowed - required),
+            "approval_required": True,
+        }
+        for name, (_method, required, allowed) in sorted(TELEGRAM_APPROVED_ACTIONS.items())
+    ]
+
+
+@mcp.tool()
 async def telegram_get_bot_info(bot_username: str) -> dict[str, Any]:
     """Read a bot profile, description and available command metadata."""
     await _require_client()
