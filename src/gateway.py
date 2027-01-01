@@ -287,7 +287,7 @@ async def telegram_open_mini_app(bot: str, message_id: int | None = None, button
     if browser is None:
         browser_runtime = await async_playwright().start()
         browser = await browser_runtime.chromium.launch(headless=True,args=["--no-sandbox"])
-        browser_context = await browser.new_context(viewport={"width":1280,"height":900},locale="en-US")
+        browser_context = await browser.new_context(viewport={"width":390,"height":844},screen={"width":390,"height":844},device_scale_factor=3,is_mobile=True,has_touch=True,locale="en-US")
         browser_page = await browser_context.new_page()
     await browser_page.goto(url,wait_until="domcontentloaded",timeout=45000)
     await browser_page.wait_for_timeout(1200)
@@ -295,7 +295,7 @@ async def telegram_open_mini_app(bot: str, message_id: int | None = None, button
     last_snapshot_id = None
     last_elements = []
     _audit("miniapp.opened",bot=bot,app_type=result.get("app_type"))
-    return {"opened":True,"bot":bot,"app_type":result.get("app_type"),"title":active_app["title"],"url_host":urlparse(url).hostname,"note":"Real WebView URL opened in a browser. Mini App compatibility varies; no fake Telegram initData is injected."}
+    return {"opened":True,"bot":bot,"app_type":result.get("app_type"),"title":active_app["title"],"url_host":urlparse(url).hostname,"viewport":"mobile 390x844","note":"Real signed WebView URL opened with mobile emulation. Native Telegram bridge behavior may vary; no fake initData is injected."}
 
 @mcp.tool()
 async def miniapp_snapshot() -> dict[str, Any]:
