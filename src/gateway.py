@@ -241,23 +241,6 @@ async def telegram_auth_status() -> dict[str, Any]:
         return {"authenticated":False,"reason":str(exc)}
 
 @mcp.tool()
-async def telegram_logout(owner_confirmed: bool = False) -> dict[str, Any]:
-    """Disconnect Telegram and delete the encrypted local session. Requires explicit owner confirmation."""
-    if not owner_confirmed:
-        raise PermissionError("Owner confirmation is required to revoke the local gateway session")
-    remote_revoked = False
-    if SESSION_FILE.exists() or os.environ.get("TELEGRAM_SESSION"):
-        client = await telegram_service.get_client()
-        remote_revoked = bool(await client.log_out())
-        await telegram_service.disconnect()
-        telegram_service.client = None
-    SESSION_FILE.unlink(missing_ok=True)
-    os.environ.pop("TELEGRAM_SESSION",None)
-    os.environ.pop("TELEGRAM_SESSION_PATH",None)
-    _audit("telegram.logout",remote_session_revoked=remote_revoked)
-    return {"logged_out":True,"encrypted_session_deleted":True,"remote_session_revoked":remote_revoked}
-
-@mcp.tool()
 async def telegram_list_dialogs(limit: int = 30) -> list[dict[str, Any]]:
     """List recent chats and channels; read-only."""
     if not 1 <= limit <= 100:
