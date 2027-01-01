@@ -310,7 +310,7 @@ async def auth_start(request: Request) -> Response:
     if timeout is not None:
         details.append(f"Retry interval: {timeout} seconds.")
     details.append("Check the delivery channel shown above; do not request another code yet.")
-    return JSONResponse({"ok":True,"message":"\\n".join(details),"delivery_type":sent_type,"next_delivery_type":next_type,"retry_after_seconds":timeout})
+    return JSONResponse({"ok":True,"message":"\n".join(details),"delivery_type":sent_type,"next_delivery_type":next_type,"retry_after_seconds":timeout})
 
 async def auth_code(request: Request) -> Response:
     if not _origin_ok(request):
