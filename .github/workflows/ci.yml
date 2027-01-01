@@ -23,6 +23,10 @@ jobs:
           cache-dependency-path: requirements.txt
       - run: python -m pip install -r requirements.txt
       - run: python -m compileall -q src
+      - name: Run security policy unit tests
+        env:
+          PYTHONPATH: src
+        run: python -m unittest discover -s tests -v
       - run: test -f vendor/fire162-telegram-mcp/telegram_service.py
       - name: Import gateway and validate upstream adapters
         env:
