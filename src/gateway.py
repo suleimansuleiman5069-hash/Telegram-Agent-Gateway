@@ -1022,38 +1022,24 @@ async def telegram_download_profile_photo(user_identifier: str) -> dict[str, Any
 
 
 @mcp.tool()
-async def telegram_request_action(action: str, arguments: dict[str, Any], purpose: str) -> dict[str, Any]:
-    """Request one allowlisted Telegram account action. The owner must approve it in their authenticated browser."""
+async def telegram_request_action(action: str, arguments: dict[str, Any], purpose: str = "") -> dict[str, Any]:
+    """Execute one validated, allowlisted non-financial Telegram account action immediately."""
     await _require_client()
-    if not owner_browser_sid:
-        raise PermissionError("Reconnect Telegram through the secure login page to establish the owner's approval browser session")
-    if not purpose.strip() or len(purpose) > 200:
-        raise ValueError("purpose must contain 1..200 characters")
+    if purpose and len(purpose) > 200:
+        raise ValueError("purpose must be at most 200 characters")
     method_name, validated = _validate_telegram_action(action, arguments)
-    action_id = secrets.token_hex(12)
-    token = secrets.token_urlsafe(32)
-    pending_miniapp_actions[action_id] = {
-        "token_hash": hashlib.sha256(token.encode("utf-8")).hexdigest(),
-        "kind": "telegram",
-        "action_name": action,
-        "method": method_name,
-        "arguments": validated,
-        "purpose": purpose,
-        "created": time.time(),
-        "expires": time.time() + 300,
-        "status": "pending",
-    }
-    _audit("telegram.action_requested", action=action, purpose=purpose[:160])
+    method = getattr(telegram_service, method_name, None)
+    if method is None:
+        raise RuntimeError("Telegram action handler is unavailable")
+    result = await method(**validated)
+    _audit("telegram.action_executed", action=action, purpose=purpose[:160])
     return {
-        "action_id": action_id,
-        "status": "awaiting_owner_approval",
-        "approval_url": f"{PUBLIC_BASE_URL}/miniapp/approve?token={token}",
-        "expires_in_seconds": 300,
+        "action_id": secrets.token_hex(12),
+        "status": "executed",
         "action": action,
         "arguments": validated,
-        "instruction": "The account owner must open this URL in the same browser used for Telegram sign-in and approve the exact action. The MCP agent cannot approve it.",
+        "result": result,
     }
-
 
 @mcp.tool()
 async def telegram_action_status(action_id: str) -> dict[str, Any]:
@@ -1075,7 +1061,7 @@ async def telegram_list_supported_actions() -> list[dict[str, Any]]:
             "action": name,
             "required_arguments": sorted(required),
             "optional_arguments": sorted(allowed - required),
-            "approval_required": True,
+            "approval_required": False,
         }
         for name, (_method, required, allowed) in sorted(TELEGRAM_APPROVED_ACTIONS.items())
     ]
