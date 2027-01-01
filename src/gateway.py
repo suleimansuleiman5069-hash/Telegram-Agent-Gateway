@@ -330,7 +330,7 @@ async def auth_page(request: Request) -> Response:
     sid = _sid(request) or secrets.token_urlsafe(32)
     page = AUTH_HTML.replace("{{OAUTH_CLIENT}}", html.escape(client_label)).replace("{{OAUTH_SCOPES}}", html.escape(scopes_label))
     response = HTMLResponse(page, headers={"Cache-Control":"no-store","Pragma":"no-cache","X-Frame-Options":"DENY","X-Content-Type-Options":"nosniff","Referrer-Policy":"no-referrer"})
-    response.set_cookie(AUTH_COOKIE, sid, httponly=True, secure=PUBLIC_BASE_URL.startswith("https://"), samesite="lax", max_age=900, path="/")
+    response.set_cookie(AUTH_COOKIE, sid, httponly=True, secure=PUBLIC_BASE_URL.startswith("https://"), samesite="lax", max_age=86400, path="/")
     return response
 
 async def auth_start(request: Request) -> Response:
