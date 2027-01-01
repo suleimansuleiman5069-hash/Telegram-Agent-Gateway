@@ -170,6 +170,7 @@ def _register_browser_tool(remote_tool: Any) -> str:
     description = remote_tool.description or f"Call the Browser MCP tool {remote_name}."
 
     async def proxy(**kwargs: Any) -> Any:
+        await _require_client()
         if _browser_session is None:
             raise RuntimeError("Browser MCP bridge is not connected")
         arguments = {key: value for key, value in kwargs.items() if value is not None}
@@ -516,6 +517,7 @@ async def telegram_open_mini_app(bot: str, message_id: int | None = None, button
 async def miniapp_snapshot() -> dict[str, Any]:
     """Read visible text and enumerate interactive elements. Returns a short-lived snapshot_id required for actions."""
     global last_snapshot_id,last_elements
+    await _require_client()
     if browser_page is None:
         raise RuntimeError("No Mini App is open")
     text = await browser_page.locator("body").inner_text(timeout=10000)
@@ -542,6 +544,7 @@ async def miniapp_click(element_index: int, snapshot_id: str, purpose: str, owne
     global last_snapshot_id
     if os.environ.get("MINIAPP_ACTIONS_ENABLED","false").lower()!="true":
         raise PermissionError("Mini App actions are disabled by server policy")
+    await _require_client()
     if not owner_approved or not purpose.strip():
         raise PermissionError("Explicit owner approval and a specific purpose are required")
     if browser_page is None or snapshot_id != last_snapshot_id:
@@ -567,6 +570,7 @@ async def miniapp_fill(element_index: int, snapshot_id: str, value: str, purpose
     global last_snapshot_id
     if os.environ.get("MINIAPP_ACTIONS_ENABLED","false").lower()!="true":
         raise PermissionError("Mini App actions are disabled by server policy")
+    await _require_client()
     if not owner_approved or not purpose.strip():
         raise PermissionError("Explicit owner approval and a specific purpose are required")
     if browser_page is None or snapshot_id != last_snapshot_id:
@@ -604,6 +608,7 @@ async def telegram_send_message(chat: str, message: str, owner_approved: bool = 
 async def miniapp_close() -> dict[str, bool]:
     """Close the current Mini App browser and discard its in-memory WebView URL."""
     global browser_runtime,browser,browser_context,browser_page,active_app,last_snapshot_id,last_elements
+    await _require_client()
     if browser is not None:
         await browser.close()
     if browser_runtime is not None:
