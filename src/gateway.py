@@ -343,16 +343,35 @@ async def auth_start(request: Request) -> Response:
     if not re.fullmatch(r"\+[1-9][0-9]{7,14}", phone):
         return JSONResponse({"error":"Invalid international phone number"}, status_code=400)
     async with pending_lock:
-        old = pending.pop(sid, None)
-        if old:
-            await old["client"].disconnect()
+        existing = pending.get(sid)
+        if existing and time.time() - existing["created"] <= 900:
+            return JSONResponse({
+                "error": "An authentication challenge is already active. Complete it or wait for it to expire before starting another.",
+                "challenge_active": True,
+                "expires_in_seconds": max(0, 900 - int(time.time() - existing["created"])),
+            }, status_code=409)
+        if existing:
+            pending.pop(sid, None)
+            try:
+                await existing["client"].disconnect()
+            except Exception as cleanup_exc:
+                _audit("telegram.login.expired_challenge_cleanup_failed", error_type=type(cleanup_exc).__name__)
         client = TelegramClient(StringSession(), int(os.environ["TELEGRAM_API_ID"]), os.environ["TELEGRAM_API_HASH"])
-        await client.connect()
         try:
+            await client.connect()
             sent = await client.send_code_request(phone)
-        except Exception:
-            await client.disconnect()
-            _audit("telegram.login.code_request_failed")
+        except Exception as exc:
+            try:
+                await client.disconnect()
+            except Exception as cleanup_exc:
+                _audit("telegram.login.client_cleanup_failed", error_type=type(cleanup_exc).__name__)
+            rpc_code = getattr(exc, "code", None)
+            _audit(
+                "telegram.login.code_request_failed",
+                error_type=type(exc).__name__,
+                rpc_code=rpc_code if isinstance(rpc_code, int) else None,
+            )
+            logger.exception("Telegram code request failed (type=%s, rpc_code=%s)", type(exc).__name__, rpc_code)
             raise
         sent_type = type(sent.type).__name__
         next_type = type(sent.next_type).__name__ if getattr(sent, "next_type", None) is not None else None
