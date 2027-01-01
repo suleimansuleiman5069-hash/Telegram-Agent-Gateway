@@ -346,8 +346,10 @@ async def miniapp_fill(element_index: int, snapshot_id: str, value: str, purpose
         raise PermissionError("Mini App actions are disabled by server policy")
     if not owner_approved or not purpose.strip():
         raise PermissionError("Explicit owner approval and a specific purpose are required")
-    if browser_page is None or snapshot_id != last_snapshot_id:
-        raise RuntimeError("Snapshot is stale; call miniapp_snapshot again")
+    if not snapshot_is_valid(last_snapshot_id,snapshot_id,last_snapshot_created_at,time.monotonic()):
+        last_snapshot_id = None
+        last_snapshot_created_at = None
+        raise RuntimeError("Snapshot is missing, stale or expired; call miniapp_snapshot again")
     if not 0 <= element_index < len(last_elements):
         raise ValueError("Unknown element index")
     element = last_elements[element_index]
