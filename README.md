@@ -13,9 +13,9 @@
 
 ## Grok connection
 
-بعد نشر إصدار OAuth، أضف Custom MCP connector واحداً في Grok بعنوان:
+أضف Custom MCP connector واحداً في Grok بعنوان:
 
-`https://YOUR_DOMAIN/mcp`
+`https://telegram-mcp-edge-production.up.railway.app/mcp`
 
 اضغط Connect لإكمال OAuth في المتصفح. بعد موافقة تسجيل الدخول، أدخل رقم الهاتف ورمز Telegram وكلمة مرور 2FA إن طُلبت في صفحة البوابة فقط. لا تلصق هذه البيانات في Grok أو أي محادثة.
 
@@ -23,8 +23,9 @@
 
 ## Current verification boundary
 
-- **Implemented in PR:** OAuth provider and wiring, SQLite persistence, PKCE code exchange, refresh rotation, revocation, resource audience check, DCR redirect URI validation, consent context, CI tests.
-- **Not yet deployed:** PR must pass CI, merge, then Railway deploy and endpoint checks.
+- **Deployed:** commit `726973f` is merged to `main`; Railway Gateway and Browser deployments report `SUCCESS`, and the public Edge URL is configured as the OAuth issuer.
+- **CI verified:** syntax, OAuth provider lifecycle tests, gateway import, upstream adapter wiring, Docker Compose validation, and production image build all passed.
+- **Not yet verified end-to-end:** Grok Custom Connector login, actual Telegram OTP/2FA, authenticated MCP tool listing/calls, browser bridge availability after restart.
 - **Not yet verified end-to-end:** Grok Custom Connector login, actual Telegram OTP/2FA, authenticated MCP tool listing/calls, browser bridge availability after restart.
 - **Mini Apps limitation:** MTProto resolves a real signed Telegram WebView URL, but standalone Chromium does not automatically reproduce every native Telegram WebApp bridge capability. Validate each Mini App before claiming full compatibility.
 
