@@ -5,7 +5,7 @@
 ## الحالة الحالية
 
 - **Committed:** بنية MCP Streamable HTTP، صفحة تسجيل دخول بالهاتف ورمز Telegram و2FA، تشفير جلسة Telegram عند التخزين، أدوات قراءة المحادثات والبحث، وطبقة فتح Mini Apps.
-- **Pinned:** عشرة مستودعات GitHub ذات صلة مثبتة كـ Git Submodules على commits محددة؛ راجع [UPSTREAMS.md](UPSTREAMS.md).
+- **Pinned:** اثنا عشر مستودعاً من GitHub ذات صلة مثبتة كـ Git Submodules على commits محددة؛ راجع [UPSTREAMS.md](UPSTREAMS.md).
 - **Not verified yet:** لم يكتمل تشغيل Docker أو CI أو تسجيل الدخول بحساب حقيقي أو اتصال Grok أو اختبار Mini Apps الفعلية.
 - **Hosting blocker:** لا يوجد مضيف عام متاح حالياً. يلزم Linux container/VM مع تخزين دائم وHTTPS واتصال MTProto صادر وChromium. Cloudflare Workers وحدها لا تستضيف Telethon وPlaywright كعمليات مستمرة.
 
