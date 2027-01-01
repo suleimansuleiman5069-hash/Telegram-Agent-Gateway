@@ -23,7 +23,7 @@ The gateway remains single-account and single-process. Do not scale replicas aga
 
 ## Telegram engine and account surface
 
-Fire162/telegram-mcp is the primary Telethon engine. The gateway exposes reviewed methods for account profile, dialogs, messages, contacts, saved messages, media, user/chat profiles, permissions, pinned/scheduled messages, admin logs, chat exports, and bot discovery. It deliberately does not expose the upstream arbitrary Python execution tool or destructive chat-management methods.
+Fire162/telegram-mcp is the primary Telethon engine. The gateway exposes reviewed methods for account profile, dialogs, messages, contacts, saved messages, media, user/chat profiles, permissions, pinned/scheduled messages, admin logs, chat exports, and bot discovery. Allowlisted state-changing Telegram operations are routed through a one-time owner-browser approval flow. The gateway deliberately does not expose arbitrary Python execution, bulk messaging, chat-history deletion, chat deletion, wallet or financial operations.
 
 ## Browser and Mini Apps
 
