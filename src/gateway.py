@@ -231,14 +231,19 @@ button{margin-top:18px;width:100%;padding:14px;border:0;border-radius:10px;backg
 #status{white-space:pre-wrap;margin-top:16px;color:#e8c98e}
 </style></head><body><main><h1>Connect your Telegram account</h1>
 <p>Enter your phone number, the code sent by Telegram and your optional two-step password on this page only. Never paste them into Grok or any chat.</p>
+<p>When Telegram selects “Telegram app”, check the verified Telegram service chat on this same account, including archived chats and notifications on every signed-in device. This is not an SMS request. Keep this page open while waiting.</p>
 <form id="phone"><label for="number">Phone number (international format)</label><input id="number" autocomplete="tel" placeholder="+213..." required><button>Send Telegram code</button></form>
 <form id="code" hidden><label for="otp">Telegram verification code</label><input id="otp" inputmode="numeric" autocomplete="one-time-code" required><button>Verify code</button></form>
+<button id="resend" type="button" hidden>Try next Telegram delivery method</button>
 <form id="password" hidden><label for="twofa">Two-step verification password</label><input id="twofa" type="password" autocomplete="current-password" required><button>Complete sign-in</button></form>
 <div id="status" role="status"></div></main><script>
 const statusBox=document.getElementById('status');
 const base=location.pathname.slice(0,location.pathname.lastIndexOf('/'));
 async function post(path,data){const r=await fetch(base+'/'+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});const j=await r.json();if(!r.ok&&r.status!==428)throw new Error(j.detail||j.error||'Request failed');return {status:r.status,data:j};}
-document.getElementById('phone').onsubmit=async e=>{e.preventDefault();statusBox.textContent='Requesting Telegram code…';try{const r=await post('auth/start',{phone:document.getElementById('number').value.trim()});document.getElementById('phone').hidden=true;document.getElementById('code').hidden=false;statusBox.textContent=r.data.message;}catch(x){statusBox.textContent=x.message;}};
+const resendButton=document.getElementById('resend');
+function setResend(data){if(!data.next_delivery_type){resendButton.hidden=true;return;}resendButton.hidden=false;const wait=Math.max(0,Number(data.retry_after_seconds)||0);resendButton.disabled=wait>0;resendButton.textContent=wait>0?'Next delivery available in '+wait+' seconds':'Try next Telegram delivery method';if(wait>0)setTimeout(()=>{resendButton.disabled=false;resendButton.textContent='Try next Telegram delivery method';},wait*1000);}
+document.getElementById('phone').onsubmit=async e=>{e.preventDefault();statusBox.textContent='Requesting Telegram code…';try{const r=await post('auth/start',{phone:document.getElementById('number').value.trim()});document.getElementById('phone').hidden=true;document.getElementById('code').hidden=false;statusBox.textContent=r.data.message;setResend(r.data);}catch(x){statusBox.textContent=x.message;}};
+resendButton.onclick=async()=>{resendButton.disabled=true;statusBox.textContent='Requesting the next delivery method from Telegram…';try{const r=await post('auth/resend',{});statusBox.textContent=r.data.message;setResend(r.data);}catch(x){statusBox.textContent=x.message;resendButton.disabled=false;}};
 document.getElementById('code').onsubmit=async e=>{e.preventDefault();statusBox.textContent='Verifying code…';try{const r=await post('auth/code',{code:document.getElementById('otp').value.trim()});if(r.status===428){document.getElementById('code').hidden=true;document.getElementById('password').hidden=false;statusBox.textContent='Enter your two-step verification password.';}else{document.getElementById('code').hidden=true;statusBox.textContent='Telegram connected. Return to Grok.';}}catch(x){statusBox.textContent=x.message;}};
 document.getElementById('password').onsubmit=async e=>{e.preventDefault();statusBox.textContent='Completing sign-in…';try{await post('auth/password',{password:document.getElementById('twofa').value});document.getElementById('password').hidden=true;statusBox.textContent='Telegram connected. Return to Grok.';}catch(x){statusBox.textContent=x.message;}};
 </script></body></html>"""
@@ -300,7 +305,7 @@ async def auth_start(request: Request) -> Response:
         sent_type = type(sent.type).__name__
         next_type = type(sent.next_type).__name__ if getattr(sent, "next_type", None) is not None else None
         timeout = getattr(sent, "timeout", None)
-        pending[sid] = {"sid":sid,"client":client,"phone":phone,"phone_code_hash":sent.phone_code_hash,"created":time.time(),"attempts":0}
+        pending[sid] = {"sid":sid,"client":client,"phone":phone,"phone_code_hash":sent.phone_code_hash,"created":time.time(),"attempts":0,"next_type":next_type,"retry_after_at":time.time()+(timeout or 0)}
     _audit("telegram.login.code_requested", delivery_type=sent_type, next_delivery_type=next_type, retry_after_seconds=timeout)
     delivery_labels = {"SentCodeTypeApp": "Telegram app notification", "SentCodeTypeSms": "SMS", "SentCodeTypeCall": "phone call", "SentCodeTypeFlashCall": "flash call", "SentCodeTypeMissedCall": "missed call", "SentCodeTypeEmailCode": "email"}
     delivery = delivery_labels.get(sent_type, sent_type)
@@ -310,6 +315,39 @@ async def auth_start(request: Request) -> Response:
     if timeout is not None:
         details.append(f"Retry interval: {timeout} seconds.")
     details.append("Check the delivery channel shown above; do not request another code yet.")
+    return JSONResponse({"ok":True,"message":"\n".join(details),"delivery_type":sent_type,"next_delivery_type":next_type,"retry_after_seconds":timeout})
+
+async def auth_resend(request: Request) -> Response:
+    if not _origin_ok(request):
+        return JSONResponse({"error":"Invalid origin"}, status_code=403)
+    state = pending.get(_sid(request) or "")
+    if not state or time.time()-state["created"] > 900:
+        return JSONResponse({"error":"Login challenge expired. Start again."}, status_code=400)
+    if not state.get("next_type"):
+        return JSONResponse({"error":"Telegram has not offered another delivery method for this challenge."}, status_code=409)
+    remaining = state.get("retry_after_at", 0) - time.time()
+    if remaining > 0:
+        return JSONResponse({"error":"Telegram's retry interval has not elapsed.","retry_after_seconds":int(remaining)+1}, status_code=429)
+    try:
+        sent = await state["client"].resend_code(state["phone"], state["phone_code_hash"])
+    except Exception as exc:
+        _audit("telegram.login.resend_failed", error_type=type(exc).__name__)
+        seconds = getattr(exc, "seconds", None)
+        if isinstance(seconds, int) and seconds > 0:
+            return JSONResponse({"error":"Telegram rate-limited the next delivery attempt.","retry_after_seconds":seconds}, status_code=429)
+        return JSONResponse({"error":"Telegram could not issue the next delivery method. Keep the current challenge and try again only when Telegram permits."}, status_code=502)
+    sent_type = type(sent.type).__name__
+    next_type = type(sent.next_type).__name__ if getattr(sent, "next_type", None) is not None else None
+    timeout = getattr(sent, "timeout", None)
+    state.update({"phone_code_hash":sent.phone_code_hash,"created":time.time(),"attempts":0,"next_type":next_type,"retry_after_at":time.time()+(timeout or 0)})
+    _audit("telegram.login.code_resent", delivery_type=sent_type, next_delivery_type=next_type, retry_after_seconds=timeout)
+    delivery_labels = {"SentCodeTypeApp":"Telegram app notification","SentCodeTypeSms":"SMS","SentCodeTypeCall":"phone call","SentCodeTypeFlashCall":"flash call","SentCodeTypeMissedCall":"missed call","SentCodeTypeEmailCode":"email"}
+    details = [f"Telegram accepted the next delivery request. Delivery method: {delivery_labels.get(sent_type, sent_type)}.", f"Telegram delivery type: {sent_type}."]
+    if next_type:
+        details.append(f"Next delivery option: {next_type}.")
+    if timeout is not None:
+        details.append(f"Retry interval: {timeout} seconds.")
+    details.append("Check the delivery channel above. Do not request repeated codes.")
     return JSONResponse({"ok":True,"message":"\n".join(details),"delivery_type":sent_type,"next_delivery_type":next_type,"retry_after_seconds":timeout})
 
 async def auth_code(request: Request) -> Response:
@@ -549,6 +587,7 @@ async def _gateway_lifespan(starlette_app: Any):
 app.router.lifespan_context = _gateway_lifespan
 app.add_route("/auth",auth_page,methods=["GET"])
 app.add_route("/auth/start",auth_start,methods=["POST"])
+app.add_route("/auth/resend",auth_resend,methods=["POST"])
 app.add_route("/auth/code",auth_code,methods=["POST"])
 app.add_route("/auth/password",auth_password,methods=["POST"])
 app.add_route("/health",_health,methods=["GET"])
