@@ -46,3 +46,7 @@
 [submodule "vendor/telegram-official-miniapp-sdk"]
 	path = vendor/telegram-official-miniapp-sdk
 	url = https://github.com/TelegramMessenger/TGMiniAppsJsSDK.git
+
+[submodule "vendor/microsoft-playwright-mcp"]
+	path = vendor/microsoft-playwright-mcp
+	url = https://github.com/microsoft/playwright-mcp.git

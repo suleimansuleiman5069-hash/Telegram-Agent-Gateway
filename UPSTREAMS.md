@@ -16,6 +16,7 @@ All entries below are public GitHub repositories. Their source is fetched separa
 | [DaymaNKinG990/tma-test-framework](https://github.com/DaymaNKinG990/tma-test-framework) | vendor/tma-test-framework | 618c7c3a0247425268a83278cdfe6564b44c1a76 | No license declared | Mini App test automation reference only; not to be redistributed or copied without permission |
 | [nguyenvanduocit/telegram-mcp](https://github.com/nguyenvanduocit/telegram-mcp) | vendor/nguyenvanduocit-telegram-mcp | b57f47d93ed1d3e05fe615db5640a05740aea043 | No license declared | Go-based user-account MCP with 59 tools, compound workflows, HTTP transport and MCP-driven phone/code/2FA login; reference only pending license review |
 | [Deus-org/tma-devkit](https://github.com/Deus-org/tma-devkit) | vendor/tma-devkit | d79e5b1c8e8d6a0df803c22510a4b92ea0dfffbe | MIT | Mini App bridge emulator and 8 MCP debugging tools; development/testing only, not a real logged-in Telegram client |
+| [microsoft/playwright-mcp](https://github.com/microsoft/playwright-mcp) | vendor/microsoft-playwright-mcp | 75f4181ec2bb2517c8483f28540f4d7805a589e8 | Apache-2.0 | Official Playwright MCP; persistent browser profiles and remote HTTP/SSE mode, candidate runtime for Telegram Web Mini Apps |
 
 ## License note
 
