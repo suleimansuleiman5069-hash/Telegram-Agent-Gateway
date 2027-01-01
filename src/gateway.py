@@ -241,6 +241,20 @@ async def telegram_auth_status() -> dict[str, Any]:
         return {"authenticated":False,"reason":str(exc)}
 
 @mcp.tool()
+async def telegram_logout(owner_confirmed: bool = False) -> dict[str, Any]:
+    """Disconnect Telegram and delete the encrypted local session. Requires explicit owner confirmation."""
+    if not owner_confirmed:
+        raise PermissionError("Owner confirmation is required to revoke the local gateway session")
+    if getattr(telegram_service,"client",None) is not None:
+        await telegram_service.disconnect()
+        telegram_service.client = None
+    SESSION_FILE.unlink(missing_ok=True)
+    os.environ.pop("TELEGRAM_SESSION",None)
+    os.environ.pop("TELEGRAM_SESSION_PATH",None)
+    _audit("telegram.logout")
+    return {"logged_out":True,"encrypted_session_deleted":True}
+
+@mcp.tool()
 async def telegram_list_dialogs(limit: int = 30) -> list[dict[str, Any]]:
     """List recent chats and channels; read-only."""
     if not 1 <= limit <= 100:
@@ -363,6 +377,20 @@ async def telegram_send_message(chat: str, message: str, owner_approved: bool = 
     result = await telegram_service.send_message(bot_username=chat,text=message)
     _audit("telegram.message.sent",chat=chat[:128],message_length=len(message))
     return {"sent":True,"result":result}
+
+@mcp.tool()
+async def miniapp_close() -> dict[str, bool]:
+    """Close the current Mini App browser and discard its in-memory WebView URL."""
+    global browser_runtime,browser,browser_context,browser_page,active_app,last_snapshot_id,last_elements
+    if browser is not None:
+        await browser.close()
+    if browser_runtime is not None:
+        await browser_runtime.stop()
+    browser_runtime = browser = browser_context = browser_page = active_app = None
+    last_snapshot_id = None
+    last_elements = []
+    _audit("miniapp.closed")
+    return {"closed":True}
 
 async def _health(request: Request) -> Response:
     return JSONResponse({"ok":True,"service":"telegram-agent-gateway","telegram_session_present":SESSION_FILE.exists()})
