@@ -52,6 +52,7 @@ MCP_PATH_SECRET = os.environ.get("MCP_PATH_SECRET", "")
 PUBLIC_BASE_URL = os.environ.get("MCP_PUBLIC_BASE_URL", "").rstrip("/")
 DATA_DIR = Path(os.environ.get("DATA_DIR", "/data"))
 SESSION_FILE = DATA_DIR / "telegram.session.fernet"
+OWNER_BROWSER_FILE = DATA_DIR / "owner-browser.sid.fernet"
 AUDIT_FILE = DATA_DIR / "audit.jsonl"
 AUTH_COOKIE = "tg_gateway_sid"
 
@@ -84,6 +85,25 @@ def _load_session() -> str | None:
         return _fernet().decrypt(SESSION_FILE.read_bytes()).decode("utf-8")
     except (InvalidToken, OSError, UnicodeDecodeError) as exc:
         raise RuntimeError("Cannot decrypt Telegram session; verify the encryption key") from exc
+
+def _load_owner_browser_sid() -> str | None:
+    if not OWNER_BROWSER_FILE.exists():
+        return None
+    try:
+        value = _fernet().decrypt(OWNER_BROWSER_FILE.read_bytes()).decode("utf-8")
+        return value if len(value) >= 32 else None
+    except (InvalidToken, OSError, UnicodeDecodeError):
+        return None
+
+
+def _save_owner_browser_sid(value: str) -> None:
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    tmp = OWNER_BROWSER_FILE.with_suffix(".tmp")
+    tmp.write_bytes(_fernet().encrypt(value.encode("utf-8")))
+    os.chmod(tmp, 0o600)
+    tmp.replace(OWNER_BROWSER_FILE)
+    os.chmod(OWNER_BROWSER_FILE, 0o600)
+
 
 def _audit(event: str, **fields: Any) -> None:
     DATA_DIR.mkdir(parents=True, exist_ok=True)
@@ -355,7 +375,7 @@ def _validate_telegram_action(action_name: str, arguments: dict[str, Any]) -> tu
 
 
 
-owner_browser_sid: str | None = None
+owner_browser_sid: str | None = _load_owner_browser_sid()
 pending_lock = asyncio.Lock()
 browser_runtime = browser = browser_context = browser_page = None
 active_app: dict[str, Any] | None = None
@@ -413,6 +433,7 @@ async def _require_client():
 async def _finish_login(state: dict[str, Any]) -> str | None:
     global owner_browser_sid
     owner_browser_sid = state["sid"]
+    _save_owner_browser_sid(owner_browser_sid)
     client: TelegramClient = state["client"]
     me = await client.get_me()
     authorization_url = None

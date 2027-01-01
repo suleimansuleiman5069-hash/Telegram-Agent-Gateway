@@ -9,6 +9,7 @@
 - Tokens are checked for expiry, required scope, and the configured MCP resource audience.
 - OAuth login displays the registered client name and requested scope. Only continue if you initiated the connection in Grok.
 - Keep `TELEGRAM_WRITE_ENABLED=false` and `MINIAPP_ACTIONS_ENABLED=false`. The legacy direct-write paths remain disabled.
+- The owner-browser approval binding is encrypted at rest with the session encryption key, written atomically with mode `0600`, and reused only when the matching HttpOnly browser cookie is presented. The cookie is Secure, SameSite=Lax and expires after 24 hours.
 - Allowlisted Telegram write operations are exposed only through `telegram_request_action`; each request is bound to a one-time token and the owner browser session, requires a same-origin POST, expires after five minutes, and is revalidated before execution. The approval page displays the exact action and arguments.
 - The action allowlist excludes bulk messaging, arbitrary code execution, chat-history/chat deletion, payments, wallet operations, trading and withdrawals. File sends are limited to existing files under the private gateway data directory.
 - New Mini App click/fill operations use a separate, short-lived owner approval flow. The approval token is one-time; the approval page requires the browser session created by Telegram sign-in, same-origin POST, an unexpired request, and an unchanged page snapshot. The MCP agent cannot approve by setting a model argument.
