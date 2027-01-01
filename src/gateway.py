@@ -297,9 +297,20 @@ async def auth_start(request: Request) -> Response:
             await client.disconnect()
             _audit("telegram.login.code_request_failed")
             raise
+        sent_type = type(sent.type).__name__
+        next_type = type(sent.next_type).__name__ if getattr(sent, "next_type", None) is not None else None
+        timeout = getattr(sent, "timeout", None)
         pending[sid] = {"sid":sid,"client":client,"phone":phone,"phone_code_hash":sent.phone_code_hash,"created":time.time(),"attempts":0}
-    _audit("telegram.login.code_requested")
-    return JSONResponse({"ok":True,"message":"Telegram code sent. Enter it on this page."})
+    _audit("telegram.login.code_requested", delivery_type=sent_type, next_delivery_type=next_type, retry_after_seconds=timeout)
+    delivery_labels = {"SentCodeTypeApp": "Telegram app notification", "SentCodeTypeSms": "SMS", "SentCodeTypeCall": "phone call", "SentCodeTypeFlashCall": "flash call", "SentCodeTypeMissedCall": "missed call", "SentCodeTypeEmailCode": "email"}
+    delivery = delivery_labels.get(sent_type, sent_type)
+    details = [f"Telegram accepted the code request. Delivery method: {delivery}.", f"Telegram delivery type: {sent_type}."]
+    if next_type:
+        details.append(f"Next delivery option: {next_type}.")
+    if timeout is not None:
+        details.append(f"Retry interval: {timeout} seconds.")
+    details.append("Check the delivery channel shown above; do not request another code yet.")
+    return JSONResponse({"ok":True,"message":"\n".join(details),"delivery_type":sent_type,"next_delivery_type":next_type,"retry_after_seconds":timeout})
 
 async def auth_code(request: Request) -> Response:
     if not _origin_ok(request):
