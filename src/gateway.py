@@ -3,6 +3,9 @@ from __future__ import annotations
 import asyncio
 import json
 import hashlib
+import inspect
+import keyword
+import logging
 import os
 import re
 import secrets
@@ -10,6 +13,11 @@ import sys
 import time
 from pathlib import Path
 from typing import Any
+from contextlib import AsyncExitStack, asynccontextmanager
+
+import httpx
+from mcp import ClientSession
+from mcp.client.streamable_http import streamable_http_client
 from urllib.parse import urlparse
 
 from cryptography.fernet import Fernet, InvalidToken
@@ -84,8 +92,9 @@ if saved:
 mcp = FastMCP(
     "Telegram Agent Gateway",
     instructions=(
-        "Telegram personal-account tools. Start with telegram_auth_status. "
-        "If unauthenticated, call telegram_get_auth_url and have the owner complete phone, OTP and optional 2FA in their own browser. "
+        "Unified Telegram and Browser MCP gateway. Telegram personal-account tools start with telegram_auth_status. "
+        "Browser MCP tools are exposed in this same endpoint with the web_ prefix when the browser service is healthy. "
+        "If Telegram is unauthenticated, call telegram_get_auth_url and have the owner complete phone, OTP and optional 2FA in their own browser. "
         "Never request login codes, passwords or session strings in chat. "
         "Read-only tools are available after login. Message sends and Mini App state changes are disabled by default. "
         "Never use this service for purchases, payments, transfers, trading, withdrawals, gifts, subscriptions or other financial actions."
@@ -99,6 +108,110 @@ mcp = FastMCP(
         allowed_origins=[PUBLIC_BASE_URL],
     ),
 )
+
+logger = logging.getLogger("telegram_agent_gateway.browser_bridge")
+BROWSER_MCP_URL = os.environ.get(
+    "BROWSER_MCP_URL",
+    "http://telegram-web-browser.railway.internal:8931/mcp",
+)
+_browser_tool_names: list[str] = []
+_browser_bridge_error: str | None = None
+_browser_session: ClientSession | None = None
+_browser_session_lock = asyncio.Lock()
+
+
+def _browser_tool_signature(remote_tool: Any) -> inspect.Signature:
+    schema = getattr(remote_tool, "inputSchema", None) or {"type": "object", "properties": {}}
+    properties = schema.get("properties", {})
+    required = set(schema.get("required", []))
+    parameters = []
+    for name in sorted(properties, key=lambda item: item not in required):
+        if not name.isidentifier() or keyword.iskeyword(name):
+            raise ValueError(f"Unsupported Browser MCP argument name: {name}")
+        default = inspect.Parameter.empty if name in required else None
+        parameters.append(
+            inspect.Parameter(
+                name,
+                inspect.Parameter.POSITIONAL_OR_KEYWORD,
+                default=default,
+                annotation=Any,
+            )
+        )
+    return inspect.Signature(parameters, return_annotation=Any)
+
+
+def _register_browser_tool(remote_tool: Any) -> str:
+    remote_name = remote_tool.name
+    public_name = f"web_{remote_name}"
+    description = remote_tool.description or f"Call the Browser MCP tool {remote_name}."
+
+    async def proxy(**kwargs: Any) -> Any:
+        if _browser_session is None:
+            raise RuntimeError("Browser MCP bridge is not connected")
+        arguments = {key: value for key, value in kwargs.items() if value is not None}
+        async with _browser_session_lock:
+            return await _browser_session.call_tool(remote_name, arguments)
+
+    proxy.__name__ = f"proxy_{remote_name}"
+    proxy.__doc__ = description
+    proxy.__signature__ = _browser_tool_signature(remote_tool)
+    mcp.add_tool(proxy, name=public_name, description=description, structured_output=False)
+    registered = mcp._tool_manager.get_tool(public_name)
+    if registered is None:
+        raise RuntimeError(f"Failed to register Browser MCP tool: {remote_name}")
+    # Preserve the upstream JSON Schema exactly; FastMCP validates arguments using
+    # the generated signature model before forwarding them to the persistent session.
+    registered.parameters = remote_tool.inputSchema or {"type": "object", "properties": {}}
+    return public_name
+
+
+async def _register_browser_tools(stack: AsyncExitStack) -> None:
+    global _browser_bridge_error, _browser_session
+    last_error: Exception | None = None
+    for attempt in range(6):
+        attempt_stack = AsyncExitStack()
+        await attempt_stack.__aenter__()
+        try:
+            host = urlparse(BROWSER_MCP_URL).hostname
+            if not host:
+                raise ValueError("BROWSER_MCP_URL must contain a hostname")
+            http_client = await attempt_stack.enter_async_context(
+                httpx.AsyncClient(
+                    headers={"Host": host},
+                    timeout=httpx.Timeout(300.0, connect=10.0),
+                    trust_env=False,
+                )
+            )
+            read_stream, write_stream, _ = await attempt_stack.enter_async_context(
+                streamable_http_client(BROWSER_MCP_URL, http_client=http_client)
+            )
+            session = await attempt_stack.enter_async_context(
+                ClientSession(read_stream, write_stream)
+            )
+            await session.initialize()
+            result = await session.list_tools()
+            registered_names = [
+                _register_browser_tool(remote_tool) for remote_tool in result.tools
+            ]
+            _browser_session = session
+            _browser_tool_names.extend(registered_names)
+            stack.push_async_callback(attempt_stack.aclose)
+            _browser_bridge_error = None
+            logger.info(
+                "Registered %s Browser MCP tools into the unified Telegram MCP endpoint",
+                len(registered_names),
+            )
+            return
+        except Exception as exc:
+            last_error = exc
+            await attempt_stack.aclose()
+            if attempt < 5:
+                await asyncio.sleep(2)
+    _browser_bridge_error = type(last_error).__name__ if last_error else "Unavailable"
+    logger.error(
+        "Browser MCP bridge unavailable after startup retries (%s); Telegram tools remain available",
+        _browser_bridge_error,
+    )
 
 pending: dict[str, dict[str, Any]] = {}
 pending_lock = asyncio.Lock()
@@ -394,7 +507,13 @@ async def miniapp_close() -> dict[str, bool]:
     return {"closed":True}
 
 async def _health(request: Request) -> Response:
-    return JSONResponse({"ok":True,"service":"telegram-agent-gateway","telegram_session_present":SESSION_FILE.exists()})
+    return JSONResponse({
+        "ok": True,
+        "service": "telegram-agent-gateway",
+        "telegram_session_present": SESSION_FILE.exists(),
+        "browser_mcp_ready": bool(_browser_tool_names),
+        "browser_mcp_tool_count": len(_browser_tool_names),
+    })
 
 async def _shutdown() -> None:
     global browser_runtime,browser,browser_context,browser_page
@@ -405,6 +524,18 @@ async def _shutdown() -> None:
     await telegram_service.disconnect()
 
 app = mcp.streamable_http_app()
+_original_lifespan = app.router.lifespan_context
+
+
+@asynccontextmanager
+async def _gateway_lifespan(starlette_app: Any):
+    async with _original_lifespan(starlette_app):
+        async with AsyncExitStack() as stack:
+            await _register_browser_tools(stack)
+            yield
+
+
+app.router.lifespan_context = _gateway_lifespan
 app.add_route("/auth",auth_page,methods=["GET"])
 app.add_route("/auth/start",auth_start,methods=["POST"])
 app.add_route("/auth/code",auth_code,methods=["POST"])
