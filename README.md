@@ -13,8 +13,9 @@
 
 بعد نشر الخدمة على نطاق HTTPS:
 
-1. أضف رابط MCP إلى Grok: `https://YOUR_DOMAIN/s/YOUR_64_CHAR_SECRET/mcp`.
-2. اطلب من Grok استدعاء `telegram_get_auth_url`.
+1. افتح https://grok.com/connectors ثم New Connector → Custom.
+2. أضف رابط MCP: `https://YOUR_DOMAIN/s/YOUR_64_CHAR_SECRET/mcp`.
+3. اطلب من Grok استدعاء `telegram_get_auth_url`.
 3. افتح رابط المصادقة الناتج على هاتفك.
 4. أدخل رقم هاتف Telegram، ثم رمز التحقق، ثم كلمة مرور 2FA إن طُلبت.
 5. ارجع إلى Grok واستدعِ `telegram_auth_status` للتحقق من الاتصال.
@@ -49,4 +50,4 @@ docker compose up --build -d
 
 ## التراخيص
 
-كل upstream يبقى مشروعاً مستقلاً تحت ترخيصه الأصلي. مستودع Mini App test framework المثبت في القائمة لم يعلن ترخيصاً في commit الذي فُحص؛ لذلك يُحتفظ به كمرجع submodule فقط ولا يُنسخ أو يعاد توزيعه.
+كل upstream يبقى مشروعاً مستقلاً تحت ترخيصه الأصلي. مستودعا DaymaNKinG990/tma-test-framework وnguyenvanduocit/telegram-mcp لم يعلنا ترخيصاً في commits التي فُحصت؛ لذلك يُحتفظ بهما كمرجعين Submodule فقط ولا يُنسخ أو يعاد توزيعهما. راجع UPSTREAMS.md.
