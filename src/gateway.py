@@ -109,7 +109,7 @@ mcp = FastMCP(
         "Browser MCP tools are exposed in this same endpoint with the web_ prefix when the browser service is healthy. "
         "Grok authorization uses OAuth 2.1 Authorization Code with PKCE. The owner completes Telegram phone, OTP and optional 2FA in the gateway browser page. "
         "Never request login codes, passwords or session strings in chat. "
-        "Read-only tools are available after login. Message sends and Mini App state changes are disabled by default. "
+        "Read-only tools are available after login. State-changing Telegram and Mini App actions require one-time owner approval in the authenticated browser. "
         "Never use this service for purchases, payments, transfers, trading, withdrawals, gifts, subscriptions or other financial actions."
     ),
     auth=AuthSettings(
@@ -241,6 +241,120 @@ async def _register_browser_tools(stack: AsyncExitStack) -> None:
 
 pending: dict[str, dict[str, Any]] = {}
 pending_miniapp_actions: dict[str, dict[str, Any]] = {}
+TELEGRAM_APPROVED_ACTIONS: dict[str, tuple[str, set[str], set[str]]] = {
+    "send_message": ("send_message", {"bot_username", "text"}, {"bot_username", "text", "reply_to_msg_id", "topic_id", "parse_mode"}),
+    "edit_message": ("edit_message", {"bot_username", "message_id", "new_text"}, {"bot_username", "message_id", "new_text", "parse_mode"}),
+    "forward_messages": ("forward_messages", {"to_chat", "from_chat", "message_ids"}, {"to_chat", "from_chat", "message_ids", "drop_author"}),
+    "send_reaction": ("send_reaction", {"bot_username", "message_id", "reaction"}, {"bot_username", "message_id", "reaction"}),
+    "send_poll": ("send_poll", {"bot_username", "question", "options"}, {"bot_username", "question", "options", "is_quiz", "correct_option_id"}),
+    "mark_chat_read": ("mark_chat_read", {"bot_username"}, {"bot_username", "max_id"}),
+    "click_inline_button": ("click_inline_button", {"bot_username"}, {"bot_username", "message_id", "button_text", "button_index", "wait_update"}),
+    "click_reply_button": ("click_reply_button", {"bot_username"}, {"bot_username", "button_text", "button_index", "wait_response", "timeout_seconds"}),
+    "save_draft": ("save_draft", {"bot_username", "text"}, {"bot_username", "text", "reply_to_msg_id"}),
+    "schedule_message": ("schedule_message", {"bot_username", "text"}, {"bot_username", "text", "schedule_in_seconds", "schedule_date_iso"}),
+    "mute_chat": ("mute_chat", {"bot_username"}, {"bot_username", "duration_seconds"}),
+    "unmute_chat": ("unmute_chat", {"bot_username"}, {"bot_username"}),
+    "join_chat": ("join_chat", {"chat_identifier"}, {"chat_identifier"}),
+    "leave_chat": ("leave_chat", {"chat_identifier"}, {"chat_identifier"}),
+    "vote_poll": ("vote_poll", {"bot_username", "message_id", "option_index"}, {"bot_username", "message_id", "option_index"}),
+    "retract_vote": ("retract_vote", {"bot_username", "message_id"}, {"bot_username", "message_id"}),
+    "send_saved_message": ("send_saved_message", {"text"}, {"text", "file_path"}),
+    "send_chat_action": ("send_chat_action", {"bot_username"}, {"bot_username", "action"}),
+    "pin_message": ("pin_message", {"bot_username", "message_id"}, {"bot_username", "message_id", "notify"}),
+    "unpin_message": ("unpin_message", {"bot_username"}, {"bot_username", "message_id"}),
+    "create_dialog_filter": ("create_dialog_filter", {"title"}, {"title", "emoticon", "filter_id", "contacts", "non_contacts", "groups", "broadcasts", "bots", "exclude_muted", "exclude_read", "exclude_archived"}),
+    "delete_dialog_filter": ("delete_dialog_filter", {"filter_id"}, {"filter_id"}),
+    "create_chat": ("create_chat", {"title"}, {"title", "about", "megagroup", "for_forum"}),
+    "create_invite_link": ("create_invite_link", {"chat_identifier"}, {"chat_identifier", "title", "expire_in_seconds", "expire_date_iso", "usage_limit", "request_needed"}),
+    "edit_chat_info": ("edit_chat_info", {"chat_identifier"}, {"chat_identifier", "title", "about"}),
+    "block_peer": ("block_peer", {"peer_identifier"}, {"peer_identifier"}),
+    "unblock_peer": ("unblock_peer", {"peer_identifier"}, {"peer_identifier"}),
+    "send_file": ("send_file", {"bot_username", "file_path"}, {"bot_username", "file_path", "caption", "reply_to_msg_id", "topic_id", "voice_note"}),
+    "send_album": ("send_album", {"bot_username", "file_paths"}, {"bot_username", "file_paths", "caption", "reply_to_msg_id", "topic_id"}),
+    "send_location": ("send_location", {"bot_username", "latitude", "longitude"}, {"bot_username", "latitude", "longitude", "title", "address", "provider", "reply_to_msg_id", "topic_id"}),
+    "delete_scheduled_messages": ("delete_scheduled_messages", {"bot_username", "message_ids"}, {"bot_username", "message_ids"}),
+}
+
+
+def _validate_telegram_action(action_name: str, arguments: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+    spec = TELEGRAM_APPROVED_ACTIONS.get(action_name)
+    if spec is None:
+        raise ValueError("Action is not in the owner-approved Telegram action allowlist")
+    method_name, required, allowed = spec
+    if not isinstance(arguments, dict) or required - arguments.keys() or arguments.keys() - allowed:
+        raise ValueError("Action arguments are missing required fields or contain unsupported fields")
+    args = dict(arguments)
+    for key in ("bot_username", "to_chat", "from_chat", "chat_identifier", "peer_identifier"):
+        if key in args and (not isinstance(args[key], str) or not args[key].strip() or len(args[key]) > 256):
+            raise ValueError(f"{key} must contain 1..256 characters")
+    for key in ("text", "new_text", "caption", "question", "title", "about", "address", "purpose"):
+        if key in args and args[key] is not None and (not isinstance(args[key], str) or len(args[key]) > 4096):
+            raise ValueError(f"{key} must be text no longer than 4096 characters")
+    for key in ("message_id", "reply_to_msg_id", "topic_id", "max_id", "option_index", "correct_option_id", "filter_id", "button_index", "duration_seconds", "schedule_in_seconds", "expire_in_seconds", "usage_limit", "timeout_seconds"):
+        value = args.get(key)
+        if value is not None and (isinstance(value, bool) or not isinstance(value, int)):
+            raise ValueError(f"{key} must be an integer")
+    for key in ("message_id", "reply_to_msg_id", "topic_id", "max_id"):
+        if args.get(key) is not None and args[key] <= 0:
+            raise ValueError(f"{key} must be positive")
+    if args.get("button_index") is not None and args["button_index"] < 0:
+        raise ValueError("button_index cannot be negative")
+    if action_name == "send_reaction" and (not args["reaction"] or len(args["reaction"]) > 16):
+        raise ValueError("reaction must be a non-empty emoji or reaction identifier")
+    if action_name == "schedule_message" and args.get("schedule_in_seconds") is None and not args.get("schedule_date_iso"):
+        raise ValueError("Provide schedule_in_seconds or schedule_date_iso")
+    if action_name == "mute_chat" and args.get("duration_seconds") is not None and not 60 <= args["duration_seconds"] <= 31_536_000:
+        raise ValueError("duration_seconds must be between one minute and one year")
+    if action_name == "send_chat_action" and args.get("action", "typing") not in {"typing", "upload_photo", "record_video", "upload_video", "record_audio", "upload_audio", "upload_document", "choose_sticker", "find_location", "record_round", "upload_round"}:
+        raise ValueError("Unsupported chat action")
+    if action_name == "edit_chat_info" and not args.get("title") and not args.get("about"):
+        raise ValueError("Provide title or about to edit")
+    if action_name in {"send_message", "edit_message", "save_draft", "schedule_message", "send_saved_message"}:
+        text_value = args.get("text", args.get("new_text", ""))
+        if not isinstance(text_value, str) or not text_value.strip():
+            raise ValueError("Message text cannot be empty")
+    if action_name in {"forward_messages", "delete_scheduled_messages", "send_album"}:
+        ids_or_paths = args.get("message_ids", args.get("file_paths"))
+        if not isinstance(ids_or_paths, list) or not 1 <= len(ids_or_paths) <= 20:
+            raise ValueError("Lists must contain between 1 and 20 items")
+        if "message_ids" in args and any(not isinstance(x, int) or x <= 0 for x in ids_or_paths):
+            raise ValueError("message_ids must contain positive integers")
+    if action_name == "send_poll":
+        options = args["options"]
+        if not isinstance(options, list) or not 2 <= len(options) <= 10 or any(not isinstance(x, str) or not x.strip() or len(x) > 100 for x in options):
+            raise ValueError("Polls require 2..10 non-empty options of at most 100 characters")
+    if action_name in {"send_file", "send_album"} or (action_name == "send_saved_message" and args.get("file_path")):
+        paths = args.get("file_paths", [args.get("file_path")])
+        root = DATA_DIR.resolve()
+        for item in paths:
+            candidate = Path(str(item)).resolve()
+            if not candidate.is_relative_to(root) or not candidate.is_file():
+                raise ValueError("File operations are limited to existing files inside the gateway private data directory")
+    if action_name == "send_location":
+        lat, lon = args["latitude"], args["longitude"]
+        if not isinstance(lat, (int, float)) or not -90 <= lat <= 90 or not isinstance(lon, (int, float)) or not -180 <= lon <= 180:
+            raise ValueError("Invalid latitude or longitude")
+    if action_name == "schedule_message":
+        seconds = args.get("schedule_in_seconds")
+        if seconds is not None and (not isinstance(seconds, int) or not 60 <= seconds <= 31_536_000):
+            raise ValueError("schedule_in_seconds must be between 60 seconds and one year")
+    if action_name == "create_invite_link":
+        expiry = args.get("expire_in_seconds")
+        uses = args.get("usage_limit")
+        if expiry is not None and (not isinstance(expiry, int) or not 60 <= expiry <= 31_536_000):
+            raise ValueError("expire_in_seconds must be between 60 seconds and one year")
+        if uses is not None and (not isinstance(uses, int) or not 1 <= uses <= 1000):
+            raise ValueError("usage_limit must be between 1 and 1000")
+    if action_name in {"click_inline_button", "click_reply_button"}:
+        if not isinstance(args.get("button_text"), str) or not args["button_text"].strip():
+            raise ValueError("button_text is required so the owner can inspect the exact control")
+        label = args["button_text"].lower()
+        if re.search(r"\b(?:pay|payment|purchase|buy|checkout|deposit|withdraw|transfer|trade|swap|stake|subscribe|wallet|crypto|token|approve|sign|claim|confirm)\b|شراء|دفع|سحب|تحويل|تداول|اشتراك|محفظة|تأكيد|توقيع", label, re.IGNORECASE):
+            raise PermissionError("Financial, wallet and high-impact bot buttons are blocked")
+    return method_name, args
+
+
+
 owner_browser_sid: str | None = None
 pending_lock = asyncio.Lock()
 browser_runtime = browser = browser_context = browser_page = None
@@ -744,6 +858,66 @@ async def telegram_download_profile_photo(user_identifier: str) -> dict[str, Any
 
 
 @mcp.tool()
+async def telegram_request_action(action: str, arguments: dict[str, Any], purpose: str) -> dict[str, Any]:
+    """Request one allowlisted Telegram account action. The owner must approve it in their authenticated browser."""
+    await _require_client()
+    if not owner_browser_sid:
+        raise PermissionError("Reconnect Telegram through the secure login page to establish the owner's approval browser session")
+    if not purpose.strip() or len(purpose) > 200:
+        raise ValueError("purpose must contain 1..200 characters")
+    method_name, validated = _validate_telegram_action(action, arguments)
+    action_id = secrets.token_hex(12)
+    token = secrets.token_urlsafe(32)
+    pending_miniapp_actions[action_id] = {
+        "token_hash": hashlib.sha256(token.encode("utf-8")).hexdigest(),
+        "kind": "telegram",
+        "action_name": action,
+        "method": method_name,
+        "arguments": validated,
+        "purpose": purpose,
+        "created": time.time(),
+        "expires": time.time() + 300,
+        "status": "pending",
+    }
+    _audit("telegram.action_requested", action=action, purpose=purpose[:160])
+    return {
+        "action_id": action_id,
+        "status": "awaiting_owner_approval",
+        "approval_url": f"{PUBLIC_BASE_URL}/miniapp/approve?token={token}",
+        "expires_in_seconds": 300,
+        "action": action,
+        "arguments": validated,
+        "instruction": "The account owner must open this URL in the same browser used for Telegram sign-in and approve the exact action. The MCP agent cannot approve it.",
+    }
+
+
+@mcp.tool()
+async def telegram_action_status(action_id: str) -> dict[str, Any]:
+    """Read the status of a requested Telegram action; does not approve or execute it."""
+    await _require_client()
+    action = pending_miniapp_actions.get(action_id)
+    if not action or action.get("kind") != "telegram":
+        raise ValueError("Unknown or expired Telegram action")
+    if time.time() > action["expires"] and action["status"] == "pending":
+        action["status"] = "expired"
+    return {"action_id": action_id, "status": action["status"], "action": action["action_name"], "purpose": action["purpose"], "result": action.get("result")}
+
+
+@mcp.tool()
+async def telegram_list_supported_actions() -> list[dict[str, Any]]:
+    """List the exact Telegram action allowlist and required/optional argument names."""
+    return [
+        {
+            "action": name,
+            "required_arguments": sorted(required),
+            "optional_arguments": sorted(allowed - required),
+            "approval_required": True,
+        }
+        for name, (_method, required, allowed) in sorted(TELEGRAM_APPROVED_ACTIONS.items())
+    ]
+
+
+@mcp.tool()
 async def telegram_get_bot_info(bot_username: str) -> dict[str, Any]:
     """Read a bot profile, description and available command metadata."""
     await _require_client()
@@ -977,13 +1151,18 @@ async def miniapp_approval_page(request: Request) -> Response:
         return HTMLResponse("This approval request is invalid, expired or already used.", status_code=410)
     if not owner_browser_sid or not secrets.compare_digest(request.cookies.get(AUTH_COOKIE, ""), owner_browser_sid):
         return HTMLResponse("Open this approval link in the same browser session used to sign in to Telegram.", status_code=403)
-    element = action["element"]
-    summary = html.escape(str(element.get("text") or element.get("aria_label") or element.get("name") or "unnamed control")[:180])
     purpose = html.escape(action["purpose"])
     kind = html.escape(action["kind"])
-    extra = ""
-    if action["kind"] == "fill":
-        extra = "<p><strong>Value:</strong> " + html.escape(str(action.get("value", ""))[:1000]) + "</p>"
+    if action["kind"] == "telegram":
+        summary = html.escape(action["action_name"])
+        details = html.escape(json.dumps(action["arguments"], ensure_ascii=False, indent=2)[:6000])
+        extra = "<pre style='white-space:pre-wrap;overflow-wrap:anywhere;background:#101010;padding:12px;border-radius:8px'>" + details + "</pre>"
+    else:
+        element = action["element"]
+        summary = html.escape(str(element.get("text") or element.get("aria_label") or element.get("name") or "unnamed control")[:180])
+        extra = ""
+        if action["kind"] == "fill":
+            extra = "<p><strong>Value:</strong> " + html.escape(str(action.get("value", ""))[:1000]) + "</p>"
     page = f"""<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><title>Approve Mini App action</title><style>body{{font:16px system-ui;background:#090909;color:#f5f5f5;max-width:560px;margin:8vh auto;padding:20px}}main{{background:#171717;border:1px solid #555;border-radius:16px;padding:24px}}p{{line-height:1.5;color:#ddd}}button{{padding:14px 18px;border:0;border-radius:9px;margin:8px 8px 0 0;font-weight:700}}.yes{{background:#d69a43;color:#111}}.no{{background:#444;color:white}}</style></head><body><main><h1>Approve Telegram Mini App action?</h1><p><strong>Action:</strong> {kind}</p><p><strong>Purpose:</strong> {purpose}</p><p><strong>Control:</strong> {summary}</p>{extra}<p>Only approve if you initiated this action and recognize the Mini App and the exact operation. Financial, wallet, credential and high-impact controls are blocked.</p><form method="post" action="/miniapp/approve"><input type="hidden" name="token" value="{html.escape(token, quote=True)}"><button class="yes" name="decision" value="approve">Approve this action</button><button class="no" name="decision" value="cancel">Cancel</button></form></main></body></html>"""
     return HTMLResponse(page, headers={"Cache-Control":"no-store", "Pragma":"no-cache", "X-Frame-Options":"DENY", "X-Content-Type-Options":"nosniff", "Referrer-Policy":"no-referrer"})
 
@@ -1010,6 +1189,17 @@ async def miniapp_approval_submit(request: Request) -> Response:
         return HTMLResponse("<h1>Action cancelled</h1><p>No Mini App action was executed.</p>", headers={"Cache-Control":"no-store"})
     if decision != "approve":
         return JSONResponse({"error":"Unknown decision"}, status_code=400)
+    if action["kind"] == "telegram":
+        method = getattr(telegram_service, action["method"], None)
+        if method is None or action["method"] not in {item[0] for item in TELEGRAM_APPROVED_ACTIONS.values()}:
+            action["status"] = "rejected"
+            return JSONResponse({"error":"Telegram action is not permitted"}, status_code=403)
+        result = await method(**action["arguments"])
+        action["result"] = result
+        action["status"] = "approved_and_executed"
+        action["executed_at"] = time.time()
+        _audit("telegram.action_approved", action=action["action_name"], purpose=action["purpose"][:160])
+        return HTMLResponse("<h1>Approved</h1><p>The requested Telegram action was executed. Return to Grok to inspect the result.</p>", headers={"Cache-Control":"no-store"})
     if browser_page is None or action["snapshot_id"] != last_snapshot_id:
         action["status"] = "stale"
         return HTMLResponse("<h1>Action not executed</h1><p>The Mini App changed. Return to Grok and request a fresh snapshot.</p>", status_code=409, headers={"Cache-Control":"no-store"})
