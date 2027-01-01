@@ -6,7 +6,7 @@ Run on a Linux VM/container host with persistent Docker volumes, outbound Telegr
 
 ## Configuration
 
-1. Set `DOMAIN` and `MCP_PUBLIC_BASE_URL=https://DOMAIN`.
+1. Set `DOMAIN` and `MCP_PUBLIC_BASE_URL=https://DOMAIN`. In the current Railway production environment, the public base is `https://telegram-mcp-edge-production.up.railway.app`.
 2. Keep the existing `MCP_PATH_SECRET` for legacy-route compatibility.
 3. Keep `SESSION_ENCRYPTION_KEY` stable; it encrypts the Telegram session and OAuth client metadata. Rotating it without migrating encrypted data will make those records unreadable.
 4. Set the existing Telegram API credentials in the host's secret manager.
@@ -30,7 +30,7 @@ The Browser MCP container is internal-only; the Gateway bridges its tools over t
 
 Create **one** Custom MCP connector:
 
-- Server URL: `https://DOMAIN/mcp`
+- Server URL: `https://telegram-mcp-edge-production.up.railway.app/mcp`
 - Authentication: OAuth discovery (no static Bearer token or secret-path URL needed).
 
 Grok should discover the protected-resource metadata and authorization-server metadata, register an OAuth client, and start Authorization Code + PKCE. The browser opens the Gateway's Telegram login page; verify the client name and scope shown there. Enter phone, OTP and optional 2FA only on that HTTPS page. Successful login returns the authorization code to Grok, which exchanges it for scoped tokens.
@@ -49,4 +49,4 @@ The Telegram MTProto and Playwright browser profiles are separate session contex
 
 ## Verification still required
 
-CI validates syntax, provider token lifecycle, upstream adapters, Docker Compose configuration, and the production image. It cannot prove a real Grok login. Before production-ready status, verify OAuth discovery from Grok, DCR, browser redirect/callback, Telegram OTP/2FA, token refresh/revocation, authenticated `initialize` / `tools/list` / `tools/call`, browser bridge restart behavior, and a harmless read-only Mini App interaction. No real Telegram login or financial operation is part of CI.
+CI and Railway deployment are verified: the Gateway and internal Browser service report `SUCCESS` on the merged OAuth commit, and the Gateway startup logs confirm 25 Browser MCP tools were registered through the internal bridge. CI cannot prove a real Grok login. Before production-ready status, verify OAuth discovery from Grok, DCR, browser redirect/callback, Telegram OTP/2FA, token refresh/revocation, authenticated `initialize` / `tools/list` / `tools/call`, browser bridge restart behavior, and a harmless read-only Mini App interaction. No real Telegram login or financial operation is part of CI.
