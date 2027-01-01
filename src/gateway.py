@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import hashlib
+import html
 import inspect
 import keyword
 import logging
@@ -27,7 +28,12 @@ from mcp.server.transport_security import TransportSecuritySettings
 from playwright.async_api import async_playwright
 from starlette.middleware.cors import CORSMiddleware
 from starlette.requests import Request
-from starlette.responses import HTMLResponse, JSONResponse, Response
+from starlette.routing import Route
+from starlette.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
+from pydantic import AnyHttpUrl
+from mcp.server.auth.settings import AuthSettings, ClientRegistrationOptions, RevocationOptions
+from mcp.server.auth.middleware.auth_context import get_access_token
+from oauth_provider import TelegramOAuthProvider
 
 load_dotenv()
 ROOT = Path(__file__).resolve().parents[1]
@@ -86,6 +92,11 @@ def _audit(event: str, **fields: Any) -> None:
     os.chmod(AUDIT_FILE, 0o600)
 
 saved = _load_session()
+oauth_provider = TelegramOAuthProvider(
+    PUBLIC_BASE_URL,
+    str(DATA_DIR / "oauth.sqlite3"),
+    os.environ.get("SESSION_ENCRYPTION_KEY", ""),
+)
 if saved:
     os.environ["TELEGRAM_SESSION"] = saved
     os.environ.pop("TELEGRAM_SESSION_PATH", None)
@@ -95,11 +106,23 @@ mcp = FastMCP(
     instructions=(
         "Unified Telegram and Browser MCP gateway. Telegram personal-account tools start with telegram_auth_status. "
         "Browser MCP tools are exposed in this same endpoint with the web_ prefix when the browser service is healthy. "
-        "If Telegram is unauthenticated, call telegram_get_auth_url and have the owner complete phone, OTP and optional 2FA in their own browser. "
+        "Grok authorization uses OAuth 2.1 Authorization Code with PKCE. The owner completes Telegram phone, OTP and optional 2FA in the gateway browser page. "
         "Never request login codes, passwords or session strings in chat. "
         "Read-only tools are available after login. Message sends and Mini App state changes are disabled by default. "
         "Never use this service for purchases, payments, transfers, trading, withdrawals, gifts, subscriptions or other financial actions."
     ),
+    auth=AuthSettings(
+        issuer_url=AnyHttpUrl(PUBLIC_BASE_URL),
+        resource_server_url=AnyHttpUrl(PUBLIC_BASE_URL + "/mcp"),
+        client_registration_options=ClientRegistrationOptions(
+            enabled=True,
+            valid_scopes=["telegram", "offline_access"],
+            default_scopes=["telegram"],
+        ),
+        revocation_options=RevocationOptions(enabled=True),
+        required_scopes=["telegram"],
+    ),
+    auth_server_provider=oauth_provider,
     transport_security=TransportSecuritySettings(
         enable_dns_rebinding_protection=True,
         allowed_hosts=[
@@ -147,6 +170,7 @@ def _register_browser_tool(remote_tool: Any) -> str:
     description = remote_tool.description or f"Call the Browser MCP tool {remote_name}."
 
     async def proxy(**kwargs: Any) -> Any:
+        await _require_client()
         if _browser_session is None:
             raise RuntimeError("Browser MCP bridge is not connected")
         arguments = {key: value for key, value in kwargs.items() if value is not None}
@@ -231,6 +255,7 @@ input{box-sizing:border-box;width:100%;padding:14px;border:1px solid #555;border
 button{margin-top:18px;width:100%;padding:14px;border:0;border-radius:10px;background:#d69a43;color:#111;font-weight:700;font-size:16px}
 #status{white-space:pre-wrap;margin-top:16px;color:#e8c98e}
 </style></head><body><main><h1>Connect your Telegram account</h1>
+<p>You are authorizing <strong>{{OAUTH_CLIENT}}</strong> to access your Telegram account with these permissions: {{OAUTH_SCOPES}}. Continue only if you initiated this connection in Grok.</p>
 <p>Enter your phone number, the code sent by Telegram and your optional two-step password on this page only. Never paste them into Grok or any chat.</p>
 <p>When Telegram selects “Telegram app”, check the verified Telegram service chat on this same account, including archived chats and notifications on every signed-in device. This is not an SMS request. Keep this page open while waiting.</p>
 <form id="phone"><label for="number">Phone number (international format)</label><input id="number" autocomplete="tel" placeholder="+213..." required><button>Send Telegram code</button></form>
@@ -240,13 +265,13 @@ button{margin-top:18px;width:100%;padding:14px;border:0;border-radius:10px;backg
 <div id="status" role="status"></div></main><script>
 const statusBox=document.getElementById('status');
 const base=location.pathname.slice(0,location.pathname.lastIndexOf('/'));
-async function post(path,data){const r=await fetch(base+'/'+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});const j=await r.json();if(!r.ok&&r.status!==428)throw new Error(j.detail||j.error||'Request failed');return {status:r.status,data:j};}
+async function post(path,data){const r=await fetch(base+'/'+path+location.search,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});const j=await r.json();if(!r.ok&&r.status!==428)throw new Error(j.detail||j.error||'Request failed');return {status:r.status,data:j};}
 const resendButton=document.getElementById('resend');
 function setResend(data){if(!data.next_delivery_type){resendButton.hidden=true;return;}resendButton.hidden=false;const wait=Math.max(0,Number(data.retry_after_seconds)||0);resendButton.disabled=wait>0;resendButton.textContent=wait>0?'Next delivery available in '+wait+' seconds':'Try next Telegram delivery method';if(wait>0)setTimeout(()=>{resendButton.disabled=false;resendButton.textContent='Try next Telegram delivery method';},wait*1000);}
 document.getElementById('phone').onsubmit=async e=>{e.preventDefault();statusBox.textContent='Requesting Telegram code…';try{const r=await post('auth/start',{phone:document.getElementById('number').value.trim()});document.getElementById('phone').hidden=true;document.getElementById('code').hidden=false;statusBox.textContent=r.data.message;setResend(r.data);}catch(x){statusBox.textContent=x.message;}};
 resendButton.onclick=async()=>{resendButton.disabled=true;statusBox.textContent='Requesting the next delivery method from Telegram…';try{const r=await post('auth/resend',{});statusBox.textContent=r.data.message;setResend(r.data);}catch(x){statusBox.textContent=x.message;resendButton.disabled=false;}};
-document.getElementById('code').onsubmit=async e=>{e.preventDefault();statusBox.textContent='Verifying code…';try{const r=await post('auth/code',{code:document.getElementById('otp').value.trim()});if(r.status===428){document.getElementById('code').hidden=true;document.getElementById('password').hidden=false;statusBox.textContent='Enter your two-step verification password.';}else{document.getElementById('code').hidden=true;statusBox.textContent='Telegram connected. Return to Grok.';}}catch(x){statusBox.textContent=x.message;}};
-document.getElementById('password').onsubmit=async e=>{e.preventDefault();statusBox.textContent='Completing sign-in…';try{await post('auth/password',{password:document.getElementById('twofa').value});document.getElementById('password').hidden=true;statusBox.textContent='Telegram connected. Return to Grok.';}catch(x){statusBox.textContent=x.message;}};
+document.getElementById('code').onsubmit=async e=>{e.preventDefault();statusBox.textContent='Verifying code…';try{const r=await post('auth/code',{code:document.getElementById('otp').value.trim()});if(r.status===428){document.getElementById('code').hidden=true;document.getElementById('password').hidden=false;statusBox.textContent='Enter your two-step verification password.';}else{document.getElementById('code').hidden=true;if(r.data.authorization_url){location.assign(r.data.authorization_url);return;}statusBox.textContent='Telegram connected. Return to Grok.';}}catch(x){statusBox.textContent=x.message;}};
+document.getElementById('password').onsubmit=async e=>{e.preventDefault();statusBox.textContent='Completing sign-in…';try{const r=await post('auth/password',{password:document.getElementById('twofa').value});document.getElementById('password').hidden=true;if(r.data.authorization_url){location.assign(r.data.authorization_url);return;}statusBox.textContent='Telegram connected. Return to Grok.';}catch(x){statusBox.textContent=x.message;}};
 </script></body></html>"""
 
 def _sid(request: Request) -> str | None:
@@ -257,13 +282,25 @@ def _origin_ok(request: Request) -> bool:
     return bool(origin) and urlparse(origin).netloc == urlparse(PUBLIC_BASE_URL).netloc
 
 async def _require_client():
+    auth_info = get_access_token()
+    expected_user_id = getattr(auth_info, "telegram_user_id", None) if auth_info else None
+    if not expected_user_id:
+        raise PermissionError("This MCP request has no Telegram account binding")
     client = await telegram_service.get_client()
     if not await client.is_user_authorized():
-        raise RuntimeError("Telegram is not authenticated; open telegram_get_auth_url first")
+        raise RuntimeError("Telegram is not authenticated; complete the OAuth Telegram sign-in first")
+    me = await client.get_me()
+    if str(me.id) != str(expected_user_id):
+        raise PermissionError("The active Telegram account does not match the account authorized for this OAuth token")
     return client
 
-async def _finish_login(state: dict[str, Any]) -> None:
+async def _finish_login(state: dict[str, Any]) -> str | None:
     client: TelegramClient = state["client"]
+    me = await client.get_me()
+    authorization_url = None
+    oauth_state = state.get("oauth_state")
+    if oauth_state:
+        authorization_url = await oauth_provider.complete_telegram_login(oauth_state, str(me.id))
     session_value = client.session.save()
     _save_session(session_value)
     await client.disconnect()
@@ -273,11 +310,22 @@ async def _finish_login(state: dict[str, Any]) -> None:
         await telegram_service.disconnect()
         telegram_service.client = None
     pending.pop(state["sid"], None)
-    _audit("telegram.login.success")
+    _audit("telegram.login.success", oauth_authorized=bool(oauth_state))
+    return authorization_url
 
 async def auth_page(request: Request) -> Response:
+    oauth_state = request.query_params.get("oauth_state")
+    client_label = "Direct gateway sign-in"
+    scopes_label = "Telegram account access"
+    if oauth_state:
+        context = await oauth_provider.state_context(oauth_state)
+        if not context:
+            return JSONResponse({"error":"OAuth request expired or invalid. Reconnect from Grok."}, status_code=400)
+        client_label = str(context.get("client_name") or "Registered MCP client")[:120]
+        scopes_label = ", ".join(context.get("scopes") or ["telegram"])
     sid = _sid(request) or secrets.token_urlsafe(32)
-    response = HTMLResponse(AUTH_HTML, headers={"Cache-Control":"no-store","Pragma":"no-cache","X-Frame-Options":"DENY","X-Content-Type-Options":"nosniff","Referrer-Policy":"no-referrer"})
+    page = AUTH_HTML.replace("{{OAUTH_CLIENT}}", html.escape(client_label)).replace("{{OAUTH_SCOPES}}", html.escape(scopes_label))
+    response = HTMLResponse(page, headers={"Cache-Control":"no-store","Pragma":"no-cache","X-Frame-Options":"DENY","X-Content-Type-Options":"nosniff","Referrer-Policy":"no-referrer"})
     response.set_cookie(AUTH_COOKIE, sid, httponly=True, secure=PUBLIC_BASE_URL.startswith("https://"), samesite="strict", max_age=900, path="/")
     return response
 
@@ -287,6 +335,9 @@ async def auth_start(request: Request) -> Response:
     sid = _sid(request)
     if not sid:
         return JSONResponse({"error":"Open the authentication page first"}, status_code=400)
+    oauth_state = request.query_params.get("oauth_state")
+    if oauth_state and not await oauth_provider.state_is_valid(oauth_state):
+        return JSONResponse({"error":"OAuth request expired or invalid. Restart connection from Grok."}, status_code=400)
     data = await request.json()
     phone = str(data.get("phone","")).strip()
     if not re.fullmatch(r"\+[1-9][0-9]{7,14}", phone):
@@ -306,7 +357,7 @@ async def auth_start(request: Request) -> Response:
         sent_type = type(sent.type).__name__
         next_type = type(sent.next_type).__name__ if getattr(sent, "next_type", None) is not None else None
         timeout = getattr(sent, "timeout", None)
-        pending[sid] = {"sid":sid,"client":client,"phone":phone,"phone_code_hash":sent.phone_code_hash,"created":time.time(),"attempts":0,"next_type":next_type,"retry_after_at":time.time()+(timeout or 0)}
+        pending[sid] = {"sid":sid,"client":client,"phone":phone,"phone_code_hash":sent.phone_code_hash,"created":time.time(),"attempts":0,"next_type":next_type,"retry_after_at":time.time()+(timeout or 0),"oauth_state":oauth_state}
     _audit("telegram.login.code_requested", delivery_type=sent_type, next_delivery_type=next_type, retry_after_seconds=timeout)
     delivery_labels = {"SentCodeTypeApp": "Telegram app notification", "SentCodeTypeSms": "SMS", "SentCodeTypeCall": "phone call", "SentCodeTypeFlashCall": "flash call", "SentCodeTypeMissedCall": "missed call", "SentCodeTypeEmailCode": "email"}
     delivery = delivery_labels.get(sent_type, sent_type)
@@ -376,8 +427,8 @@ async def auth_code(request: Request) -> Response:
     except Exception:
         _audit("telegram.login.code_rejected")
         raise
-    await _finish_login(state)
-    return JSONResponse({"ok":True,"connected":True})
+    authorization_url = await _finish_login(state)
+    return JSONResponse({"ok":True,"connected":True,"authorization_url":authorization_url})
 
 async def auth_password(request: Request) -> Response:
     if not _origin_ok(request):
@@ -398,8 +449,8 @@ async def auth_password(request: Request) -> Response:
     except Exception:
         _audit("telegram.login.2fa_rejected")
         raise
-    await _finish_login(state)
-    return JSONResponse({"ok":True,"connected":True})
+    authorization_url = await _finish_login(state)
+    return JSONResponse({"ok":True,"connected":True,"authorization_url":authorization_url})
 
 @mcp.tool()
 async def telegram_get_auth_url() -> str:
@@ -420,6 +471,7 @@ async def telegram_list_dialogs(limit: int = 30) -> list[dict[str, Any]]:
     """List recent chats and channels; read-only."""
     if not 1 <= limit <= 100:
         raise ValueError("limit must be 1..100")
+    await _require_client()
     rows = await telegram_service.list_dialogs(limit=limit)
     return rows
 
@@ -428,6 +480,7 @@ async def telegram_search_messages(chat: str, query: str, limit: int = 30) -> li
     """Search message history in a selected chat; read-only."""
     if not query.strip() or len(query)>200 or not 1 <= limit <= 100:
         raise ValueError("Invalid query or limit")
+    await _require_client()
     return await telegram_service.search_messages(bot_username=chat,query=query,limit=limit)
 
 @mcp.tool()
@@ -435,12 +488,14 @@ async def telegram_get_chat_history(chat: str, limit: int = 30) -> list[dict[str
     """Read recent messages in a selected chat; read-only."""
     if not 1 <= limit <= 100:
         raise ValueError("limit must be 1..100")
+    await _require_client()
     return await telegram_service.get_chat_history(bot_username=chat,limit=limit)
 
 @mcp.tool()
 async def telegram_open_mini_app(bot: str, message_id: int | None = None, button_text: str | None = None, button_index: int | None = None, start_param: str | None = None) -> dict[str, Any]:
     """Open the real authenticated Telegram Mini App WebView in an isolated browser. Does not click, submit or purchase."""
     global browser_runtime,browser,browser_context,browser_page,active_app,last_snapshot_id,last_elements
+    await _require_client()
     result = await telegram_service.get_web_app_url(bot_username=bot,message_id=message_id,button_text=button_text,button_index=button_index,start_param=start_param)
     url = result.get("web_app_url","")
     if not url.startswith("https://"):
@@ -462,6 +517,7 @@ async def telegram_open_mini_app(bot: str, message_id: int | None = None, button
 async def miniapp_snapshot() -> dict[str, Any]:
     """Read visible text and enumerate interactive elements. Returns a short-lived snapshot_id required for actions."""
     global last_snapshot_id,last_elements
+    await _require_client()
     if browser_page is None:
         raise RuntimeError("No Mini App is open")
     text = await browser_page.locator("body").inner_text(timeout=10000)
@@ -488,6 +544,7 @@ async def miniapp_click(element_index: int, snapshot_id: str, purpose: str, owne
     global last_snapshot_id
     if os.environ.get("MINIAPP_ACTIONS_ENABLED","false").lower()!="true":
         raise PermissionError("Mini App actions are disabled by server policy")
+    await _require_client()
     if not owner_approved or not purpose.strip():
         raise PermissionError("Explicit owner approval and a specific purpose are required")
     if browser_page is None or snapshot_id != last_snapshot_id:
@@ -513,6 +570,7 @@ async def miniapp_fill(element_index: int, snapshot_id: str, value: str, purpose
     global last_snapshot_id
     if os.environ.get("MINIAPP_ACTIONS_ENABLED","false").lower()!="true":
         raise PermissionError("Mini App actions are disabled by server policy")
+    await _require_client()
     if not owner_approved or not purpose.strip():
         raise PermissionError("Explicit owner approval and a specific purpose are required")
     if browser_page is None or snapshot_id != last_snapshot_id:
@@ -541,6 +599,7 @@ async def telegram_send_message(chat: str, message: str, owner_approved: bool = 
         raise PermissionError("Telegram message sending is disabled by server policy")
     if not owner_approved or not message.strip() or len(message)>4096:
         raise PermissionError("Approval and a message between 1 and 4096 characters are required")
+    await _require_client()
     result = await telegram_service.send_message(bot_username=chat,text=message)
     _audit("telegram.message.sent",chat=chat[:128],message_length=len(message))
     return {"sent":True,"result":result}
@@ -549,6 +608,7 @@ async def telegram_send_message(chat: str, message: str, owner_approved: bool = 
 async def miniapp_close() -> dict[str, bool]:
     """Close the current Mini App browser and discard its in-memory WebView URL."""
     global browser_runtime,browser,browser_context,browser_page,active_app,last_snapshot_id,last_elements
+    await _require_client()
     if browser is not None:
         await browser.close()
     if browser_runtime is not None:
@@ -577,6 +637,27 @@ async def _shutdown() -> None:
     await telegram_service.disconnect()
 
 app = mcp.streamable_http_app()
+
+async def _oauth_metadata(request: Request) -> Response:
+    return JSONResponse({
+        "issuer": str(mcp.settings.auth.issuer_url),
+        "authorization_endpoint": PUBLIC_BASE_URL + "/authorize",
+        "token_endpoint": PUBLIC_BASE_URL + "/token",
+        "registration_endpoint": PUBLIC_BASE_URL + "/register",
+        "revocation_endpoint": PUBLIC_BASE_URL + "/revoke",
+        "revocation_endpoint_auth_methods_supported": ["none", "client_secret_post", "client_secret_basic"],
+        "scopes_supported": ["telegram", "offline_access"],
+        "response_types_supported": ["code"],
+        "grant_types_supported": ["authorization_code", "refresh_token"],
+        "token_endpoint_auth_methods_supported": ["none", "client_secret_post", "client_secret_basic"],
+        "code_challenge_methods_supported": ["S256"],
+    }, headers={"Cache-Control": "public, max-age=300", "Access-Control-Allow-Origin": "*"})
+
+app.routes.insert(0, Route(
+    "/.well-known/oauth-authorization-server",
+    endpoint=_oauth_metadata,
+    methods=["GET", "OPTIONS"],
+))
 _original_lifespan = app.router.lifespan_context
 
 
@@ -595,7 +676,7 @@ app.add_route("/auth/resend",auth_resend,methods=["POST"])
 app.add_route("/auth/code",auth_code,methods=["POST"])
 app.add_route("/auth/password",auth_password,methods=["POST"])
 app.add_route("/health",_health,methods=["GET"])
-app.add_middleware(CORSMiddleware,allow_origins=["*"],allow_methods=["GET","POST","OPTIONS"],allow_headers=["*"])
+app.add_middleware(CORSMiddleware,allow_origins=["*"],allow_methods=["GET","POST","OPTIONS"],allow_headers=["Authorization","Content-Type","MCP-Protocol-Version"])
 
 class SecretPathASGI:
     def __init__(self,inner:Any):
@@ -604,7 +685,7 @@ class SecretPathASGI:
     async def __call__(self,scope:dict[str,Any],receive:Any,send:Any)->None:
         if scope["type"]=="http":
             path=scope.get("path","")
-            if path=="/health":
+            if path=="/health" or path=="/mcp" or path in {"/auth","/auth/start","/auth/resend","/auth/code","/auth/password","/authorize","/token","/register","/revoke","/.well-known/oauth-authorization-server"} or path.startswith("/.well-known/oauth-protected-resource"):
                 await self.inner(scope,receive,send)
                 return
             if not path.startswith(self.prefix+"/"):

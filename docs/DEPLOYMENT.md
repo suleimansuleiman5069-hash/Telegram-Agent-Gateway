@@ -2,17 +2,18 @@
 
 ## Hosting requirement
 
-Run on a Linux VM/container host with persistent Docker volumes, outbound Telegram MTProto connectivity, Chromium dependencies, and inbound HTTPS. A Cloudflare Worker alone cannot host persistent Telethon and Chromium processes.
+Run on a Linux VM/container host with persistent Docker volumes, outbound Telegram MTProto connectivity, Chromium dependencies, and inbound HTTPS. A Cloudflare Worker alone cannot host persistent Telethon and Chromium processes. Railway currently hosts the gateway and internal browser service.
 
 ## Configuration
 
-1. Point DOMAIN to the host's public IP.
-2. Copy .env.example to .env.
-3. Set DOMAIN and MCP_PUBLIC_BASE_URL=https://DOMAIN.
-4. Generate MCP_PATH_SECRET with `openssl rand -hex 32`.
-5. Generate SESSION_ENCRYPTION_KEY with `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`.
-6. Create Telegram API credentials at https://my.telegram.org/apps and set TELEGRAM_API_ID and TELEGRAM_API_HASH.
-7. Keep TELEGRAM_WRITE_ENABLED and MINIAPP_ACTIONS_ENABLED false for initial validation.
+1. Set `DOMAIN` and `MCP_PUBLIC_BASE_URL=https://DOMAIN`.
+2. Keep the existing `MCP_PATH_SECRET` for legacy-route compatibility.
+3. Keep `SESSION_ENCRYPTION_KEY` stable; it encrypts the Telegram session and OAuth client metadata. Rotating it without migrating encrypted data will make those records unreadable.
+4. Set the existing Telegram API credentials in the host's secret manager.
+5. Ensure `DATA_DIR` is on persistent storage; OAuth SQLite data and the Telegram session live there.
+6. Keep `TELEGRAM_WRITE_ENABLED=false` and `MINIAPP_ACTIONS_ENABLED=false`.
+
+Do not print or paste any secret values into logs, issues or chat.
 
 ## Start
 
@@ -23,26 +24,29 @@ cp .env.example .env
 docker compose up --build -d
 ```
 
-The first build also builds Microsoft's pinned Playwright MCP Dockerfile using the exact Node version in its upstream NODE_VERSION file. Browser state is persisted in the playwright_profile Docker volume. The browser container has no published host port; Caddy is the only public ingress.
+The Browser MCP container is internal-only; the Gateway bridges its tools over the private network. Caddy is the public HTTPS ingress.
 
-## Grok MCP connectors
+## Grok MCP connector
 
-Configure two Custom MCP connectors on the same HTTPS domain:
+Create **one** Custom MCP connector:
 
-- Telegram MTProto: `https://DOMAIN/s/MCP_PATH_SECRET/mcp`
-- Telegram Web / Playwright: `https://DOMAIN/browser/s/MCP_PATH_SECRET/mcp`
+- Server URL: `https://DOMAIN/mcp`
+- Authentication: OAuth discovery (no static Bearer token or secret-path URL needed).
 
-Both routes are protected by the same high-entropy MCP_PATH_SECRET. Rotate the secret in .env and restart Caddy/Gateway together to invalidate both routes.
+Grok should discover the protected-resource metadata and authorization-server metadata, register an OAuth client, and start Authorization Code + PKCE. The browser opens the Gateway's Telegram login page; verify the client name and scope shown there. Enter phone, OTP and optional 2FA only on that HTTPS page. Successful login returns the authorization code to Grok, which exchanges it for scoped tokens.
+
+Legacy endpoints under `/s/MCP_PATH_SECRET/mcp` remain for backward compatibility and should not be added as a second connector.
 
 ## First-time account sessions
 
-1. Connect to the Telegram MTProto endpoint and call telegram_get_auth_url. Complete phone/code/2FA only in the gateway's HTTPS auth page, then verify telegram_auth_status.
-2. Connect to the Playwright endpoint and navigate to https://web.telegram.org/k/.
-3. Display the QR screenshot returned by Playwright MCP. On the Telegram mobile app, use Settings → Devices → Link Desktop Device to scan it.
-4. Verify Telegram Web is authenticated, then open a Mini App from Telegram Web itself. This is the session that supplies Telegram Web's parent-frame JavaScript Bridge.
+1. Add the one MCP connector in Grok and press Connect.
+2. Complete OAuth and Telegram sign-in in the gateway's browser page.
+3. Confirm Grok returns to the connected state and can list the unified toolset.
+4. Verify `telegram_auth_status` and read-only Telegram tools.
+5. Check `web_*` browser tools are present and the internal Browser MCP bridge is healthy.
 
-The MTProto and Telegram Web browser sessions are separate logins and separate persistent stores. Do not copy Telegram session strings, cookies, storage-state files, OTPs, or 2FA passwords between them.
+The Telegram MTProto and Playwright browser profiles are separate session contexts. A successful MTProto login does not automatically authenticate Telegram Web.
 
 ## Verification still required
 
-CI can validate repository syntax and build the Gateway image, but it cannot prove a real login. Before calling this production-ready, verify both container health states, both MCP handshakes from Grok, QR sign-in persistence after restart, a real Mini App launch from Telegram Web, and a harmless read-only interaction. No deployment or live Telegram account login is performed by this repository change.
+CI validates syntax, provider token lifecycle, upstream adapters, Docker Compose configuration, and the production image. It cannot prove a real Grok login. Before production-ready status, verify OAuth discovery from Grok, DCR, browser redirect/callback, Telegram OTP/2FA, token refresh/revocation, authenticated `initialize` / `tools/list` / `tools/call`, browser bridge restart behavior, and a harmless read-only Mini App interaction. No real Telegram login or financial operation is part of CI.
