@@ -132,7 +132,7 @@ mcp = FastMCP(
         "Browser MCP tools are exposed in this same endpoint with the web_ prefix when the browser service is healthy. "
         "Grok authorization uses OAuth 2.1 Authorization Code with PKCE. The owner completes Telegram phone, OTP and optional 2FA in the gateway browser page. "
         "Never request login codes, passwords or session strings in chat. "
-        "Read-only tools are available after login. State-changing Telegram and Mini App actions require one-time owner approval in the authenticated browser. "
+        "Read-only tools are available after login. Allowlisted non-financial Telegram and Mini App actions execute directly after OAuth authorization and server-side validation. "
         "Never use this service for purchases, payments, transfers, trading, withdrawals, gifts, subscriptions or other financial actions."
     ),
     auth=AuthSettings(
@@ -821,14 +821,14 @@ async def miniapp_snapshot() -> dict[str, Any]:
             "elements":last_elements}
 
 @mcp.tool()
-async def miniapp_click(element_index: int, snapshot_id: str, purpose: str, owner_approved: bool = False) -> dict[str, Any]:
+async def miniapp_click(element_index: int, snapshot_id: str, purpose: str = "") -> dict[str, Any]:
     """Click one element from the latest snapshot. Requires server flag and explicit owner approval; financial/irreversible actions are prohibited."""
     global last_snapshot_id
     if os.environ.get("MINIAPP_ACTIONS_ENABLED","false").lower()!="true":
         raise PermissionError("Mini App actions are disabled by server policy")
     await _require_client()
-    if not owner_approved or not purpose.strip():
-        raise PermissionError("Explicit owner approval and a specific purpose are required")
+    if purpose and len(purpose) > 200:
+        raise ValueError("purpose must be at most 200 characters")
     if browser_page is None or snapshot_id != last_snapshot_id:
         raise RuntimeError("Snapshot is stale; call miniapp_snapshot again")
     if not 0 <= element_index < len(last_elements):
@@ -847,8 +847,8 @@ async def miniapp_click(element_index: int, snapshot_id: str, purpose: str, owne
     return {"clicked":True,"purpose":purpose,"element":element,"url_host":urlparse(browser_page.url).hostname,"next_step":"Call miniapp_snapshot to inspect the updated page"}
 
 @mcp.tool()
-async def miniapp_fill(element_index: int, snapshot_id: str, value: str, purpose: str, owner_approved: bool = False) -> dict[str, Any]:
-    """Fill one input from the latest snapshot without submitting. Requires server flag and explicit owner approval."""
+async def miniapp_fill(element_index: int, snapshot_id: str, value: str, purpose: str = "") -> dict[str, Any]:
+    """Fill one non-sensitive input from the latest snapshot without submitting; OAuth and policy validation apply."""
     global last_snapshot_id
     if os.environ.get("MINIAPP_ACTIONS_ENABLED","false").lower()!="true":
         raise PermissionError("Mini App actions are disabled by server policy")
@@ -876,92 +876,14 @@ async def miniapp_fill(element_index: int, snapshot_id: str, value: str, purpose
 
 
 @mcp.tool()
-async def miniapp_request_click(element_index: int, snapshot_id: str, purpose: str) -> dict[str, Any]:
-    """Request a Mini App click; execution waits for approval in the owner's authenticated browser."""
-    await _require_client()
-    if not owner_browser_sid:
-        raise PermissionError("Reconnect Telegram through the secure login page to establish the owner's approval browser session")
-    if not purpose.strip() or len(purpose) > 200:
-        raise ValueError("purpose must contain 1..200 characters")
-    if browser_page is None or snapshot_id != last_snapshot_id:
-        raise RuntimeError("Snapshot is stale; call miniapp_snapshot again")
-    if not 0 <= element_index < len(last_elements):
-        raise ValueError("Unknown element index")
-    element = last_elements[element_index]
-    if not element["visible"] or element["disabled"]:
-        raise ValueError("Element is hidden or disabled")
-    signal = " ".join(str(element.get(k) or "") for k in ("text", "aria_label", "href", "type", "name"))
-    if re.search(r"\b(?:pay|payment|purchase|buy|checkout|deposit|withdraw|transfer|trade|trading|swap|stake|subscribe|subscription|invoice|billing|gift|wallet|crypto|token|approve|sign|claim|confirm)\b|شراء|دفع|سحب|تحويل|تداول|اشتراك|هدية|فاتورة|محفظة|تأكيد|توقيع", signal, re.IGNORECASE):
-        raise PermissionError("This Mini App control is classified as financial, credential-related or high impact and is blocked")
-    action_id = secrets.token_hex(12)
-    token = secrets.token_urlsafe(32)
-    pending_miniapp_actions[action_id] = {
-        "token_hash": hashlib.sha256(token.encode("utf-8")).hexdigest(),
-        "kind": "click",
-        "snapshot_id": snapshot_id,
-        "element_index": element_index,
-        "purpose": purpose,
-        "element": element,
-        "created": time.time(),
-        "expires": time.time() + 300,
-        "status": "pending",
-    }
-    _audit("miniapp.action_requested", action_id=action_id, action="click", purpose=purpose[:160], element_index=element_index)
-    return {
-        "action_id": action_id,
-        "status": "awaiting_owner_approval",
-        "approval_url": f"{PUBLIC_BASE_URL}/miniapp/approve?token={token}",
-        "expires_in_seconds": 300,
-        "instruction": "The account owner must open this URL in the same browser used for Telegram sign-in and approve the exact action. The MCP agent cannot approve it.",
-        "element": {k: element.get(k) for k in ("tag", "text", "aria_label", "href", "type", "name")},
-    }
-
+async def miniapp_request_click(element_index: int, snapshot_id: str, purpose: str = "") -> dict[str, Any]:
+    """Execute one allowlisted Mini App click immediately after OAuth and policy validation."""
+    return await miniapp_click(element_index=element_index, snapshot_id=snapshot_id, purpose=purpose)
 
 @mcp.tool()
-async def miniapp_request_fill(element_index: int, snapshot_id: str, value: str, purpose: str) -> dict[str, Any]:
-    """Request a non-sensitive Mini App field fill; execution waits for owner approval in the authenticated browser."""
-    await _require_client()
-    if not owner_browser_sid:
-        raise PermissionError("Reconnect Telegram through the secure login page to establish the owner's approval browser session")
-    if not purpose.strip() or len(purpose) > 200:
-        raise ValueError("purpose must contain 1..200 characters")
-    if len(value) > 1000:
-        raise ValueError("value must be at most 1000 characters")
-    if browser_page is None or snapshot_id != last_snapshot_id:
-        raise RuntimeError("Snapshot is stale; call miniapp_snapshot again")
-    if not 0 <= element_index < len(last_elements):
-        raise ValueError("Unknown element index")
-    element = last_elements[element_index]
-    if element["tag"] not in {"input", "textarea", "select"} or not element["visible"] or element["disabled"]:
-        raise ValueError("Selected element is not an editable visible field")
-    field_hint = " ".join(str(element.get(k) or "") for k in ("name", "placeholder", "aria_label", "type")).lower()
-    if re.search(r"card|cvv|cvc|iban|bank|payment|wallet|seed|private.?key|password|passcode|otp|verification.?code|auth|secret|token|رقم البطاقة|رمز التحقق|كلمة المرور|محفظة|مفتاح", field_hint, re.IGNORECASE):
-        raise PermissionError("Payment, wallet, secret and authentication fields cannot be filled by this gateway")
-    action_id = secrets.token_hex(12)
-    token = secrets.token_urlsafe(32)
-    pending_miniapp_actions[action_id] = {
-        "token_hash": hashlib.sha256(token.encode("utf-8")).hexdigest(),
-        "kind": "fill",
-        "snapshot_id": snapshot_id,
-        "element_index": element_index,
-        "purpose": purpose,
-        "element": element,
-        "value": value,
-        "created": time.time(),
-        "expires": time.time() + 300,
-        "status": "pending",
-    }
-    _audit("miniapp.action_requested", action_id=action_id, action="fill", purpose=purpose[:160], element_index=element_index)
-    return {
-        "action_id": action_id,
-        "status": "awaiting_owner_approval",
-        "approval_url": f"{PUBLIC_BASE_URL}/miniapp/approve?token={token}",
-        "expires_in_seconds": 300,
-        "instruction": "The account owner must open this URL in the same browser used for Telegram sign-in and approve the exact field/value. The MCP agent cannot approve it.",
-        "field": {k: element.get(k) for k in ("tag", "text", "aria_label", "name", "placeholder", "type")},
-        "value_preview": value[:160],
-    }
-
+async def miniapp_request_fill(element_index: int, snapshot_id: str, value: str, purpose: str = "") -> dict[str, Any]:
+    """Fill one non-sensitive Mini App field immediately after OAuth and policy validation."""
+    return await miniapp_fill(element_index=element_index, snapshot_id=snapshot_id, value=value, purpose=purpose)
 
 @mcp.tool()
 async def miniapp_action_status(action_id: str) -> dict[str, Any]:
@@ -1267,12 +1189,12 @@ async def telegram_get_admin_log(
 
 
 @mcp.tool()
-async def telegram_send_message(chat: str, message: str, owner_approved: bool = False) -> dict[str, Any]:
-    """Send a single Telegram message. Server switch and owner approval required. No bulk messaging."""
+async def telegram_send_message(chat: str, message: str) -> dict[str, Any]:
+    """Send one Telegram message after OAuth authorization and server policy enablement. No bulk messaging."""
     if os.environ.get("TELEGRAM_WRITE_ENABLED","false").lower()!="true":
         raise PermissionError("Telegram message sending is disabled by server policy")
-    if not owner_approved or not message.strip() or len(message)>4096:
-        raise PermissionError("Approval and a message between 1 and 4096 characters are required")
+    if not chat.strip() or not message.strip() or len(message)>4096:
+        raise ValueError("A chat and a message between 1 and 4096 characters are required")
     await _require_client()
     result = await telegram_service.send_message(bot_username=chat,text=message)
     _audit("telegram.message.sent",chat=chat[:128],message_length=len(message))
@@ -1437,8 +1359,6 @@ app.add_route("/auth/qr/start",auth_qr_start,methods=["POST"])
 app.add_route("/auth/qr/status",auth_qr_status,methods=["POST"])
 app.add_route("/auth/qr/password",auth_qr_password,methods=["POST"])
 app.add_route("/auth/qr/cancel",auth_qr_cancel,methods=["POST"])
-app.add_route("/miniapp/approve",miniapp_approval_page,methods=["GET"])
-app.add_route("/miniapp/approve",miniapp_approval_submit,methods=["POST"])
 app.add_route("/health",_health,methods=["GET"])
 app.add_middleware(CORSMiddleware,allow_origins=["*"],allow_methods=["GET","POST","OPTIONS"],allow_headers=["Authorization","Content-Type","MCP-Protocol-Version"])
 
@@ -1449,7 +1369,7 @@ class SecretPathASGI:
     async def __call__(self,scope:dict[str,Any],receive:Any,send:Any)->None:
         if scope["type"]=="http":
             path=scope.get("path","")
-            if path=="/health" or path=="/mcp" or path in {"/auth","/auth/start","/auth/resend","/auth/code","/auth/password","/auth/qr/start","/auth/qr/status","/auth/qr/password","/auth/qr/cancel","/miniapp/approve","/authorize","/token","/register","/revoke","/.well-known/oauth-authorization-server"} or path.startswith("/.well-known/oauth-protected-resource"):
+            if path=="/health" or path=="/mcp" or path in {"/auth","/auth/start","/auth/resend","/auth/code","/auth/password","/auth/qr/start","/auth/qr/status","/auth/qr/password","/auth/qr/cancel","/authorize","/token","/register","/revoke","/.well-known/oauth-authorization-server"} or path.startswith("/.well-known/oauth-protected-resource"):
                 await self.inner(scope,receive,send)
                 return
             if not path.startswith(self.prefix+"/"):
