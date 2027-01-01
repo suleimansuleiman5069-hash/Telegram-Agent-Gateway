@@ -6,6 +6,7 @@
 - The MCP URL contains a high-entropy secret path. Treat the entire URL as a credential and rotate it if disclosed.
 - HTTPS is mandatory outside localhost. Caddy terminates TLS and renews certificates when DNS and ports 80/443 are configured.
 - Keep TELEGRAM_WRITE_ENABLED=false and MINIAPP_ACTIONS_ENABLED=false until the owner explicitly chooses to enable them.
+- xAI Remote MCP currently does not support require_approval. The owner_approved argument is a model-supplied signal, not proof of a human approval dialog. Keep write flags disabled unless the owner is actively supervising.
 - Mini App actions require both a server-side feature flag and an owner_approved argument. These are defense-in-depth signals, not cryptographic proof of a human approval dialog. Obvious payment, purchase, transfer and gift controls are blocked by text/metadata filters, and payment/credential fields cannot be filled. These filters cannot classify every app-specific workflow, so keep MINIAPP_ACTIONS_ENABLED=false unless an owner is actively supervising.
 - No payment, purchase, transfer, trading, withdrawal, gift, subscription, bulk messaging, or arbitrary-code execution tools are exposed.
 - Audit records include action metadata but omit message bodies, login codes, passwords, and session material.
