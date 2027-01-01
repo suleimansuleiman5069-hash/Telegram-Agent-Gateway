@@ -18,4 +18,4 @@ RUN groupadd --gid 10001 app && useradd --uid 10001 --gid 10001 --create-home ap
 ENV PYTHONPATH=/app/src:/app/vendor/fire162-telegram-mcp
 USER app
 EXPOSE 8000
-CMD ["uvicorn", "gateway:app", "--host", "0.0.0.0", "--port", "8000", "--no-access-log"]
+CMD ["sh", "-c", "exec uvicorn gateway:app --host 0.0.0.0 --port \"\u0024{PORT:-8000}\" --no-access-log"]
