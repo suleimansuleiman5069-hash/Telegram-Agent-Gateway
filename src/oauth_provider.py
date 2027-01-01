@@ -213,7 +213,7 @@ class TelegramOAuthProvider(
             db.execute(
                 "INSERT INTO oauth_codes(code_hash, payload, expires_at) VALUES (?, ?, ?)",
                 (_digest(code), json.dumps({
-                    "authorization_code": code_data.model_dump(mode="json"),
+                    "authorization_code": code_data.model_dump(mode="json", exclude={"code"}),
                     "telegram_user_id": str(telegram_user_id),
                 }), code_data.expires_at),
             )
@@ -234,6 +234,7 @@ class TelegramOAuthProvider(
         if row is None:
             return None
         code_data = json.loads(row["payload"])["authorization_code"]
+        code_data["code"] = authorization_code
         code = AuthorizationCode.model_validate(code_data)
         return code if code.client_id == client.client_id else None
 
@@ -281,11 +282,11 @@ class TelegramOAuthProvider(
             db.execute("DELETE FROM oauth_codes WHERE code_hash=?", (_digest(authorization_code.code),))
             db.execute(
                 "INSERT INTO oauth_access_tokens(token_hash,payload,family_id,expires_at) VALUES (?,?,?,?)",
-                (_digest(access), access_data.model_dump_json(), family, now + 3600),
+                (_digest(access), access_data.model_dump_json(exclude={"token"}), family, now + 3600),
             )
             db.execute(
                 "INSERT INTO oauth_refresh_tokens(token_hash,payload,family_id,expires_at) VALUES (?,?,?,?)",
-                (_digest(refresh), refresh_data.model_dump_json(), family, now + 60 * 60 * 24 * 30),
+                (_digest(refresh), refresh_data.model_dump_json(exclude={"token"}), family, now + 60 * 60 * 24 * 30),
             )
         return OAuthToken(
             access_token=access,
@@ -305,7 +306,9 @@ class TelegramOAuthProvider(
             ).fetchone()
         if row is None:
             return None
-        token = TelegramRefreshToken.model_validate_json(row["payload"])
+        token_data = json.loads(row["payload"])
+        token_data["token"] = refresh_token
+        token = TelegramRefreshToken.model_validate(token_data)
         return token if token.client_id == client.client_id else None
 
     async def exchange_refresh_token(
@@ -344,11 +347,11 @@ class TelegramOAuthProvider(
             db.execute("DELETE FROM oauth_access_tokens WHERE family_id=?", (family,))
             db.execute(
                 "INSERT INTO oauth_access_tokens(token_hash,payload,family_id,expires_at) VALUES (?,?,?,?)",
-                (_digest(new_access), access_data.model_dump_json(), family, now + 3600),
+                (_digest(new_access), access_data.model_dump_json(exclude={"token"}), family, now + 3600),
             )
             db.execute(
                 "INSERT INTO oauth_refresh_tokens(token_hash,payload,family_id,expires_at) VALUES (?,?,?,?)",
-                (_digest(new_refresh), refresh_data.model_dump_json(), family, now + 60 * 60 * 24 * 30),
+                (_digest(new_refresh), refresh_data.model_dump_json(exclude={"token"}), family, now + 60 * 60 * 24 * 30),
             )
         return OAuthToken(
             access_token=new_access,
@@ -366,7 +369,9 @@ class TelegramOAuthProvider(
             ).fetchone()
         if row is None:
             return None
-        access = TelegramAccessToken.model_validate_json(row["payload"])
+        access_data = json.loads(row["payload"])
+        access_data["token"] = token
+        access = TelegramAccessToken.model_validate(access_data)
         expected_resource = self.public_base_url + "/mcp"
         if access.resource != expected_resource:
             return None
