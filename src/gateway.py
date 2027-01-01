@@ -116,7 +116,7 @@ mcp = FastMCP(
         resource_server_url=AnyHttpUrl(PUBLIC_BASE_URL + "/mcp"),
         client_registration_options=ClientRegistrationOptions(
             enabled=True,
-            valid_scopes=["telegram"],
+            valid_scopes=["telegram", "offline_access"],
             default_scopes=["telegram"],
         ),
         revocation_options=RevocationOptions(enabled=True),
@@ -645,7 +645,7 @@ async def _oauth_metadata(request: Request) -> Response:
         "token_endpoint": PUBLIC_BASE_URL + "/token",
         "registration_endpoint": PUBLIC_BASE_URL + "/register",
         "revocation_endpoint": PUBLIC_BASE_URL + "/revoke",
-        "scopes_supported": ["telegram"],
+        "scopes_supported": ["telegram", "offline_access"],
         "response_types_supported": ["code"],
         "grant_types_supported": ["authorization_code", "refresh_token"],
         "token_endpoint_auth_methods_supported": ["none", "client_secret_post", "client_secret_basic"],
