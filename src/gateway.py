@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import hashlib
 import os
 import re
 import secrets
@@ -94,6 +95,8 @@ pending: dict[str, dict[str, Any]] = {}
 pending_lock = asyncio.Lock()
 browser_runtime = browser = browser_context = browser_page = None
 active_app: dict[str, Any] | None = None
+last_snapshot_id: str | None = None
+last_elements: list[dict[str, Any]] = []
 
 AUTH_HTML = """<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer">
@@ -260,17 +263,9 @@ async def telegram_get_chat_history(chat: str, limit: int = 30) -> list[dict[str
     return await telegram_service.get_chat_history(bot_username=chat,limit=limit)
 
 @mcp.tool()
-async def telegram_get_mini_app_url(bot: str, message_id: int | None = None, button_text: str | None = None, start_param: str | None = None) -> dict[str, Any]:
-    """Resolve a Telegram bot's real authenticated Mini App WebView URL. Read-only; does not click the launch button."""
-    result = await telegram_service.get_web_app_url(bot_username=bot,message_id=message_id,button_text=button_text,start_param=start_param)
-    if not result.get("web_app_url","").startswith("https://"):
-        raise RuntimeError("Telegram returned a non-HTTPS Mini App URL")
-    return {k:v for k,v in result.items() if k not in {"raw_url"}}
-
-@mcp.tool()
 async def telegram_open_mini_app(bot: str, message_id: int | None = None, button_text: str | None = None, start_param: str | None = None) -> dict[str, Any]:
     """Open the real authenticated Telegram Mini App WebView in an isolated browser. Does not click, submit or purchase."""
-    global browser_runtime,browser,browser_context,browser_page,active_app
+    global browser_runtime,browser,browser_context,browser_page,active_app,last_snapshot_id,last_elements
     result = await telegram_service.get_web_app_url(bot_username=bot,message_id=message_id,button_text=button_text,start_param=start_param)
     url = result.get("web_app_url","")
     if not url.startswith("https://"):
@@ -283,49 +278,77 @@ async def telegram_open_mini_app(bot: str, message_id: int | None = None, button
     await browser_page.goto(url,wait_until="domcontentloaded",timeout=45000)
     await browser_page.wait_for_timeout(1200)
     active_app = {"bot":bot,"app_type":result.get("app_type"),"title":await browser_page.title(),"url":url}
+    last_snapshot_id = None
+    last_elements = []
     _audit("miniapp.opened",bot=bot,app_type=result.get("app_type"))
     return {"opened":True,"bot":bot,"app_type":result.get("app_type"),"title":active_app["title"],"url_host":urlparse(url).hostname,"note":"Real WebView URL opened in a browser. Mini App compatibility varies; no fake Telegram initData is injected."}
 
 @mcp.tool()
 async def miniapp_snapshot() -> dict[str, Any]:
-    """Read visible text and safe page metadata from the currently open Mini App."""
+    """Read visible text and enumerate interactive elements. Returns a short-lived snapshot_id required for actions."""
+    global last_snapshot_id,last_elements
     if browser_page is None:
         raise RuntimeError("No Mini App is open")
     text = await browser_page.locator("body").inner_text(timeout=10000)
-    return {"title":await browser_page.title(),"url_host":urlparse(browser_page.url).hostname,"visible_text":text[:16000]}
+    last_elements = await browser_page.locator("button, a[href], input, textarea, select, [role=button]").evaluate_all(
+        """nodes => nodes.slice(0,150).map((e,index) => ({
+          index, tag:e.tagName.toLowerCase(), role:e.getAttribute('role'),
+          text:(e.innerText || e.textContent || '').trim().slice(0,180),
+          type:e.getAttribute('type'), name:e.getAttribute('name'),
+          placeholder:e.getAttribute('placeholder'), aria_label:e.getAttribute('aria-label'),
+          href:e.tagName==='A' ? e.getAttribute('href') : null,
+          disabled:!!e.disabled || e.getAttribute('aria-disabled')==='true',
+          visible:!!(e.offsetWidth || e.offsetHeight || e.getClientRects().length)
+        }))"""
+    )
+    payload = json.dumps({"url":browser_page.url,"text":text,"elements":last_elements},sort_keys=True)
+    last_snapshot_id = hashlib.sha256(payload.encode("utf-8")).hexdigest()[:24]
+    return {"snapshot_id":last_snapshot_id,"title":await browser_page.title(),
+            "url_host":urlparse(browser_page.url).hostname,"visible_text":text[:16000],
+            "elements":last_elements}
 
 @mcp.tool()
-async def miniapp_click(selector: str, purpose: str, owner_approved: bool = False) -> dict[str, Any]:
-    """Click one visible Mini App element. Disabled by default; never use for financial, purchase or irreversible actions."""
+async def miniapp_click(element_index: int, snapshot_id: str, purpose: str, owner_approved: bool = False) -> dict[str, Any]:
+    """Click one element from the latest snapshot. Requires server flag and explicit owner approval; financial/irreversible actions are prohibited."""
+    global last_snapshot_id
     if os.environ.get("MINIAPP_ACTIONS_ENABLED","false").lower()!="true":
         raise PermissionError("Mini App actions are disabled by server policy")
     if not owner_approved or not purpose.strip():
         raise PermissionError("Explicit owner approval and a specific purpose are required")
-    if browser_page is None:
-        raise RuntimeError("No Mini App is open")
-    locator = browser_page.locator(selector)
-    if await locator.count()!=1 or not await locator.is_visible():
-        raise ValueError("Selector must match exactly one visible element")
+    if browser_page is None or snapshot_id != last_snapshot_id:
+        raise RuntimeError("Snapshot is stale; call miniapp_snapshot again")
+    if not 0 <= element_index < len(last_elements):
+        raise ValueError("Unknown element index")
+    element = last_elements[element_index]
+    if not element["visible"] or element["disabled"]:
+        raise ValueError("Element is hidden or disabled")
+    locator = browser_page.locator("button, a[href], input, textarea, select, [role=button]").nth(element_index)
     await locator.click(timeout=10000)
     await browser_page.wait_for_timeout(500)
-    _audit("miniapp.click",bot=(active_app or {}).get("bot"),purpose=purpose[:160],selector=selector[:160])
-    return {"clicked":True,"purpose":purpose,"url_host":urlparse(browser_page.url).hostname}
+    last_snapshot_id = None
+    _audit("miniapp.click",bot=(active_app or {}).get("bot"),purpose=purpose[:160],element_index=element_index,tag=element["tag"],text=element["text"][:100])
+    return {"clicked":True,"purpose":purpose,"element":element,"url_host":urlparse(browser_page.url).hostname,"next_step":"Call miniapp_snapshot to inspect the updated page"}
 
 @mcp.tool()
-async def miniapp_fill(selector: str, value: str, purpose: str, owner_approved: bool = False) -> dict[str, Any]:
-    """Fill one Mini App field without submitting. Disabled by default."""
+async def miniapp_fill(element_index: int, snapshot_id: str, value: str, purpose: str, owner_approved: bool = False) -> dict[str, Any]:
+    """Fill one input from the latest snapshot without submitting. Requires server flag and explicit owner approval."""
+    global last_snapshot_id
     if os.environ.get("MINIAPP_ACTIONS_ENABLED","false").lower()!="true":
         raise PermissionError("Mini App actions are disabled by server policy")
     if not owner_approved or not purpose.strip():
         raise PermissionError("Explicit owner approval and a specific purpose are required")
-    if browser_page is None:
-        raise RuntimeError("No Mini App is open")
-    locator = browser_page.locator(selector)
-    if await locator.count()!=1 or not await locator.is_visible():
-        raise ValueError("Selector must match exactly one visible field")
+    if browser_page is None or snapshot_id != last_snapshot_id:
+        raise RuntimeError("Snapshot is stale; call miniapp_snapshot again")
+    if not 0 <= element_index < len(last_elements):
+        raise ValueError("Unknown element index")
+    element = last_elements[element_index]
+    if element["tag"] not in {"input","textarea","select"} or not element["visible"] or element["disabled"]:
+        raise ValueError("Selected element is not an editable visible field")
+    locator = browser_page.locator("button, a[href], input, textarea, select, [role=button]").nth(element_index)
     await locator.fill(value,timeout=10000)
-    _audit("miniapp.fill",bot=(active_app or {}).get("bot"),purpose=purpose[:160],selector=selector[:160])
-    return {"filled":True,"submitted":False,"purpose":purpose}
+    last_snapshot_id = None
+    _audit("miniapp.fill",bot=(active_app or {}).get("bot"),purpose=purpose[:160],element_index=element_index,tag=element["tag"])
+    return {"filled":True,"submitted":False,"purpose":purpose,"next_step":"Review the form and take a fresh snapshot; no submit action was performed"}
 
 @mcp.tool()
 async def telegram_send_message(chat: str, message: str, owner_approved: bool = False) -> dict[str, Any]:
