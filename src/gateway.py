@@ -355,7 +355,7 @@ app.add_route("/auth/start",auth_start,methods=["POST"])
 app.add_route("/auth/code",auth_code,methods=["POST"])
 app.add_route("/auth/password",auth_password,methods=["POST"])
 app.add_route("/health",_health,methods=["GET"])
-app.add_event_handler("shutdown",_shutdown)
+app.router.add_event_handler("shutdown",_shutdown)
 app.add_middleware(CORSMiddleware,allow_origins=["*"],allow_methods=["GET","POST","OPTIONS"],allow_headers=["*"])
 
 class SecretPathASGI:
