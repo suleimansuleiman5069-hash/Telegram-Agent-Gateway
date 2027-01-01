@@ -274,7 +274,7 @@ async function post(path,data){const r=await fetch(base+'/'+path+location.search
 const resendButton=document.getElementById('resend');
 let qrPoll=null;
 document.getElementById('qrstart').onclick=async()=>{statusBox.textContent='Creating a Telegram QR login…';try{const r=await post('auth/qr/start',{});document.getElementById('phone').hidden=true;document.getElementById('qrstart').hidden=true;document.getElementById('qrbox').hidden=false;document.getElementById('qrimage').src=r.data.qr_data_url;statusBox.textContent='Scan the QR using Telegram → Settings → Devices → Link Desktop Device.';if(qrPoll)clearInterval(qrPoll);qrPoll=setInterval(async()=>{try{const s=await post('auth/qr/status',{});if(s.data.password_required){clearInterval(qrPoll);document.getElementById('qrbox').hidden=true;document.getElementById('password').hidden=false;statusBox.textContent='Telegram requires your two-step verification password.';}else if(s.data.connected){clearInterval(qrPoll);document.getElementById('qrbox').hidden=true;if(s.data.authorization_url){location.assign(s.data.authorization_url);return;}statusBox.textContent='Telegram connected. Return to Grok.';}else if(s.data.error){clearInterval(qrPoll);statusBox.textContent=s.data.error;}}catch(x){clearInterval(qrPoll);statusBox.textContent=x.message;}},1500);}catch(x){statusBox.textContent=x.message;}};
-document.getElementById('qrrefresh').onclick=async()=>{if(qrPoll)clearInterval(qrPoll);document.getElementById('qrstart').hidden=false;document.getElementById('qrbox').hidden=true;document.getElementById('phone').hidden=false;statusBox.textContent='Start a new QR login challenge.';};
+document.getElementById('qrrefresh').onclick=async()=>{document.getElementById('qrrefresh').disabled=true;statusBox.textContent='Refreshing Telegram QR…';try{const r=await post('auth/qr/refresh',{});document.getElementById('qrimage').src=r.data.qr_data_url;statusBox.textContent='Scan the refreshed QR using Telegram → Settings → Devices → Link Desktop Device.';}catch(x){statusBox.textContent=x.message;}finally{document.getElementById('qrrefresh').disabled=false;}};
 function setResend(data){if(!data.next_delivery_type){resendButton.hidden=true;return;}resendButton.hidden=false;const wait=Math.max(0,Number(data.retry_after_seconds)||0);resendButton.disabled=wait>0;resendButton.textContent=wait>0?'Next delivery available in '+wait+' seconds':'Try next Telegram delivery method';if(wait>0)setTimeout(()=>{resendButton.disabled=false;resendButton.textContent='Try next Telegram delivery method';},wait*1000);}
 document.getElementById('phone').onsubmit=async e=>{e.preventDefault();statusBox.textContent='Requesting Telegram code…';try{const r=await post('auth/start',{phone:document.getElementById('number').value.trim()});document.getElementById('phone').hidden=true;document.getElementById('code').hidden=false;statusBox.textContent=r.data.message;setResend(r.data);}catch(x){statusBox.textContent=x.message;}};
 resendButton.onclick=async()=>{resendButton.disabled=true;statusBox.textContent='Requesting the next delivery method from Telegram…';try{const r=await post('auth/resend',{});statusBox.textContent=r.data.message;setResend(r.data);}catch(x){statusBox.textContent=x.message;resendButton.disabled=false;}};
@@ -491,6 +491,28 @@ async def auth_qr_start(request: Request) -> Response:
     _audit("telegram.login.qr_requested")
     encoded = base64.b64encode(image_buffer.getvalue()).decode("ascii")
     return JSONResponse({"ok":True,"qr_data_url":"data:image/png;base64,"+encoded,"expires_at":getattr(qr,"expires",None)})
+
+
+async def auth_qr_refresh(request: Request) -> Response:
+    if not _origin_ok(request):
+        return JSONResponse({"error":"Invalid origin"}, status_code=403)
+    sid = _sid(request) or ""
+    async with pending_lock:
+        state = pending.get(sid)
+        if not state or not state.get("qr") or state.get("password_required") or time.time()-state["created"] > 900:
+            return JSONResponse({"error":"No active QR challenge to refresh. Start a new login."}, status_code=400)
+        try:
+            await state["qr"].recreate()
+            state["created"] = time.time()
+            image_buffer = io.BytesIO()
+            qrcode.make(state["qr"].url).save(image_buffer, format="PNG")
+        except Exception as exc:
+            _audit("telegram.login.qr_refresh_failed", error_type=type(exc).__name__, rpc_code=getattr(exc, "code", None))
+            logger.exception("Telegram QR refresh failed (type=%s)", type(exc).__name__)
+            return JSONResponse({"error":"Telegram could not refresh the QR code. Try again later."}, status_code=502)
+    _audit("telegram.login.qr_refreshed")
+    encoded = base64.b64encode(image_buffer.getvalue()).decode("ascii")
+    return JSONResponse({"ok":True,"qr_data_url":"data:image/png;base64,"+encoded})
 
 
 async def auth_qr_status(request: Request) -> Response:
@@ -777,6 +799,7 @@ app.add_route("/auth",auth_page,methods=["GET"])
 app.add_route("/auth/start",auth_start,methods=["POST"])
 app.add_route("/auth/qr/start",auth_qr_start,methods=["POST"])
 app.add_route("/auth/qr/status",auth_qr_status,methods=["POST"])
+app.add_route("/auth/qr/refresh",auth_qr_refresh,methods=["POST"])
 app.add_route("/auth/resend",auth_resend,methods=["POST"])
 app.add_route("/auth/code",auth_code,methods=["POST"])
 app.add_route("/auth/password",auth_password,methods=["POST"])
@@ -790,7 +813,7 @@ class SecretPathASGI:
     async def __call__(self,scope:dict[str,Any],receive:Any,send:Any)->None:
         if scope["type"]=="http":
             path=scope.get("path","")
-            if path=="/health" or path=="/mcp" or path in {"/auth","/auth/start","/auth/qr/start","/auth/qr/status","/auth/resend","/auth/code","/auth/password","/authorize","/token","/register","/revoke","/.well-known/oauth-authorization-server"} or path.startswith("/.well-known/oauth-protected-resource"):
+            if path=="/health" or path=="/mcp" or path in {"/auth","/auth/start","/auth/qr/start","/auth/qr/status","/auth/qr/refresh","/auth/resend","/auth/code","/auth/password","/authorize","/token","/register","/revoke","/.well-known/oauth-authorization-server"} or path.startswith("/.well-known/oauth-protected-resource"):
                 await self.inner(scope,receive,send)
                 return
             if not path.startswith(self.prefix+"/"):
