@@ -125,7 +125,7 @@ def _browser_tool_signature(remote_tool: Any) -> inspect.Signature:
     properties = schema.get("properties", {})
     required = set(schema.get("required", []))
     parameters = []
-    for name in properties:
+    for name in sorted(properties, key=lambda item: item not in required):
         if not name.isidentifier() or keyword.iskeyword(name):
             raise ValueError(f"Unsupported Browser MCP argument name: {name}")
         default = inspect.Parameter.empty if name in required else None
