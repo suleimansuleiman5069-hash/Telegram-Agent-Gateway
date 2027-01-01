@@ -96,7 +96,7 @@ class TelegramOAuthProviderTests(unittest.IsolatedAsyncioTestCase):
                 code_challenge="pkce",
                 redirect_uri=AnyUrl("https://client.example/callback"),
                 redirect_uri_provided_explicitly=True,
-                resource=None,
+                resource="https://gateway.example/mcp",
             )
             login_url = await provider.authorize(client, params)
             state = parse_qs(urlparse(login_url).query)["oauth_state"][0]
