@@ -1,2 +1,52 @@
-# Telegram-Agent-Gateway
-بنية موحدة لوكلاء الذكاء الاصطناعي للتحكم المباشر في Telegram
+# Telegram Agent Gateway
+
+بوابة MCP موحّدة لوكلاء الذكاء الاصطناعي للوصول المصرّح به إلى حساب Telegram الشخصي وفتح Mini Apps والتفاعل معها عبر MTProto وPlaywright.
+
+## الحالة الحالية
+
+- **Committed:** بنية MCP Streamable HTTP، صفحة تسجيل دخول بالهاتف ورمز Telegram و2FA، تشفير جلسة Telegram عند التخزين، أدوات قراءة المحادثات والبحث، وطبقة فتح Mini Apps.
+- **Pinned:** عشرة مستودعات GitHub ذات صلة مثبتة كـ Git Submodules على commits محددة؛ راجع [UPSTREAMS.md](UPSTREAMS.md).
+- **Not verified yet:** لم يكتمل تشغيل Docker أو CI أو تسجيل الدخول بحساب حقيقي أو اتصال Grok أو اختبار Mini Apps الفعلية.
+- **Hosting blocker:** لا يوجد مضيف عام متاح حالياً. يلزم Linux container/VM مع تخزين دائم وHTTPS واتصال MTProto صادر وChromium. Cloudflare Workers وحدها لا تستضيف Telethon وPlaywright كعمليات مستمرة.
+
+## ربط Grok وتسجيل الدخول بالهاتف
+
+بعد نشر الخدمة على نطاق HTTPS:
+
+1. أضف رابط MCP إلى Grok: `https://YOUR_DOMAIN/s/YOUR_64_CHAR_SECRET/mcp`.
+2. اطلب من Grok استدعاء `telegram_get_auth_url`.
+3. افتح رابط المصادقة الناتج على هاتفك.
+4. أدخل رقم هاتف Telegram، ثم رمز التحقق، ثم كلمة مرور 2FA إن طُلبت.
+5. ارجع إلى Grok واستدعِ `telegram_auth_status` للتحقق من الاتصال.
+
+رمز التحقق وكلمة مرور 2FA يُدخلان في صفحة المصادقة فقط، ولا يُرسلان إلى Grok أو إلى محادثة. يلزم إنشاء Telegram API ID وAPI Hash من https://my.telegram.org/apps.
+
+## أدوات MCP الحالية
+
+- `telegram_get_auth_url` و`telegram_auth_status`
+- `telegram_list_dialogs` و`telegram_search_messages` و`telegram_get_chat_history`
+- `telegram_get_mini_app_url` و`telegram_open_mini_app`
+- `miniapp_snapshot` و`miniapp_click` و`miniapp_fill`
+- `telegram_send_message`
+
+عمليات الكتابة وMini App actions معطلة افتراضياً بعلامات إعدادات الخادم. لا توجد أدوات دفع أو شراء أو تحويل أو تداول أو سحب أو تنفيذ كود Python عشوائي.
+
+## البناء والتشغيل
+
+```bash
+git clone --recurse-submodules https://github.com/suleimansuleiman5069-hash/Telegram-Agent-Gateway.git
+cd Telegram-Agent-Gateway
+cp .env.example .env
+```
+
+أكمل متغيرات البيئة محلياً وفق [دليل النشر](docs/DEPLOYMENT.md)، ثم:
+
+```bash
+docker compose up --build -d
+```
+
+لا ترفع `.env` أو مفاتيح Telegram أو جلسات الحساب إلى GitHub. راجع [نموذج الأمان](docs/SECURITY.md).
+
+## التراخيص
+
+كل upstream يبقى مشروعاً مستقلاً تحت ترخيصه الأصلي. مستودع Mini App test framework المثبت في القائمة لم يعلن ترخيصاً في commit الذي فُحص؛ لذلك يُحتفظ به كمرجع submodule فقط ولا يُنسخ أو يعاد توزيعه.
