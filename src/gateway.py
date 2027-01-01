@@ -848,8 +848,6 @@ async def miniapp_click(element_index: int, snapshot_id: str, purpose: str = "")
 async def miniapp_fill(element_index: int, snapshot_id: str, value: str, purpose: str = "") -> dict[str, Any]:
     """Fill one non-sensitive input from the latest snapshot without submitting; OAuth and policy validation apply."""
     global last_snapshot_id
-    if os.environ.get("MINIAPP_ACTIONS_ENABLED","false").lower()!="true":
-        raise PermissionError("Mini App actions are disabled by server policy")
     await _require_client()
     if purpose and len(purpose) > 200:
         raise ValueError("purpose must be at most 200 characters")
