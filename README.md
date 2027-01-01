@@ -8,6 +8,8 @@
 - **OAuth 2.1:** Authorization Code + PKCE (S256)، Dynamic Client Registration، Bearer tokens، refresh rotation وrevocation.
 - **Telegram MTProto:** صفحة تسجيل آمنة للهاتف وOTP و2FA؛ لا تُرسل بيانات الدخول إلى Grok.
 - **Browser MCP:** أدوات Microsoft Playwright تُدمج داخلياً في Gateway وتظهر بأسماء `web_*`؛ لا تحتاج اتصال MCP ثانياً.
+- **Account tools:** ملفات الحساب، الحوارات، الرسائل، جهات الاتصال، ملفات الوسائط، سجل الإدارة، الانتظار والتصدير.
+- **Mini Apps:** فتح WebView حقيقي، التقاط snapshot للعناصر، وطلب تنفيذ click/fill بموافقة مالك الحساب من متصفح تسجيل الدخول.
 - **Persistence:** جلسة Telegram مشفرة، OAuth client metadata مشفرة، وAccess/Refresh tokens محفوظة كـSHA-256 hashes داخل SQLite.
 - **Caddy:** مدخل HTTPS واحد يوجّه الطلبات إلى Gateway؛ لا يُنشر منفذ Playwright على الإنترنت.
 
@@ -21,21 +23,30 @@
 
 المسار القديم المحمي بـ`MCP_PATH_SECRET` يبقى للتوافق المؤقت، لكنه ليس المسار الموصى به للاتصال الجديد.
 
+## Mini App interaction
+
+1. استخدم `telegram_open_mini_app` لفتح التطبيق عبر رابط WebView موقع من Telegram.
+2. استخدم `miniapp_snapshot` لفحص الصفحة والعناصر.
+3. استخدم `miniapp_request_click` أو `miniapp_request_fill` لطلب إجراء.
+4. افتح رابط الموافقة في نفس المتصفح الذي أكمل تسجيل دخول Telegram، وراجع الإجراء ثم وافق أو ألغِ.
+5. استخدم `miniapp_action_status` لمعرفة النتيجة.
+
+لا يستطيع MCP agent الموافقة على الإجراء نيابة عن المالك. تُحظر حقول كلمات المرور ورموز التحقق وبيانات البطاقات والمحافظ، كما تُحظر عناصر Mini App التي تُصنّف كمالية أو عالية التأثير. Chromium المستقل لا يحاكي كل خصائص Telegram WebApp native bridge؛ اختبر كل تطبيق على حدة.
+
 ## Current verification boundary
 
-- **Deployed:** commit `726973f` is merged to `main`; Railway Gateway and Browser deployments report `SUCCESS`, and the public Edge URL is configured as the OAuth issuer.
-- **CI verified:** syntax, OAuth provider lifecycle tests, gateway import, upstream adapter wiring, Docker Compose validation, and production image build all passed.
-- **Not yet verified end-to-end:** Grok Custom Connector login, actual Telegram OTP/2FA, authenticated MCP tool listing/calls, browser bridge availability after restart.
-- **Not yet verified end-to-end:** Grok Custom Connector login, actual Telegram OTP/2FA, authenticated MCP tool listing/calls, browser bridge availability after restart.
-- **Mini Apps limitation:** MTProto resolves a real signed Telegram WebView URL, but standalone Chromium does not automatically reproduce every native Telegram WebApp bridge capability. Validate each Mini App before claiming full compatibility.
+- **Deployed:** commit `fb9bee0` merged to `main`; Railway Gateway and Browser services report `SUCCESS`.
+- **Runtime verified:** Gateway startup logs confirm 25 Browser MCP tools registered through the private bridge.
+- **CI verified:** compilation, unit tests, gateway import, upstream adapter wiring, Docker Compose validation, and production image build passed for the preceding deployment.
+- **Not yet verified end-to-end:** Grok OAuth callback, real Telegram OTP/2FA completion, authenticated MCP tool calls, owner approval round-trip, and app-specific Mini App compatibility.
 
 ## Security defaults
 
 - `TELEGRAM_WRITE_ENABLED=false`
-- `MINIAPP_ACTIONS_ENABLED=false`
+- `MINIAPP_ACTIONS_ENABLED=false` for legacy direct execution; new Mini App actions require a separate owner-browser approval.
 - No payment, purchase, transfer, trading, withdrawal or arbitrary wallet-secret tools.
 - No Telegram OTP, 2FA password, session string or encryption key in chat or GitHub.
-- `owner_approved` is a model-supplied argument, not cryptographic proof of human approval.
+- The gateway does not expose Fire162's arbitrary Python execution tool.
 
 ## Run
 
