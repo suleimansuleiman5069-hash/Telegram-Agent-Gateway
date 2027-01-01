@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 import hashlib
 import html
@@ -12,6 +13,7 @@ import re
 import secrets
 import sys
 import time
+from io import BytesIO
 from pathlib import Path
 from typing import Any
 from contextlib import AsyncExitStack, asynccontextmanager
@@ -30,6 +32,7 @@ from starlette.middleware.cors import CORSMiddleware
 from starlette.requests import Request
 from starlette.routing import Route
 from starlette.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
+import qrcode
 from pydantic import AnyHttpUrl
 from mcp.server.auth.settings import AuthSettings, ClientRegistrationOptions, RevocationOptions
 from mcp.server.auth.middleware.auth_context import get_access_token
@@ -260,6 +263,7 @@ async def _register_browser_tools(stack: AsyncExitStack) -> None:
     )
 
 pending: dict[str, dict[str, Any]] = {}
+pending_qr: dict[str, dict[str, Any]] = {}
 pending_miniapp_actions: dict[str, dict[str, Any]] = {}
 TELEGRAM_APPROVED_ACTIONS: dict[str, tuple[str, set[str], set[str]]] = {
     "send_message": ("send_message", {"bot_username", "text"}, {"bot_username", "text", "reply_to_msg_id", "topic_id", "parse_mode"}),
@@ -485,6 +489,12 @@ async def auth_start(request: Request) -> Response:
         old = pending.pop(sid, None)
         if old:
             await old["client"].disconnect()
+        old_qr = pending_qr.pop(sid, None)
+        if old_qr:
+            task = old_qr.get("task")
+            if task and not task.done():
+                task.cancel()
+            await old_qr["client"].disconnect()
         client = TelegramClient(StringSession(), int(os.environ["TELEGRAM_API_ID"]), os.environ["TELEGRAM_API_HASH"])
         await client.connect()
         try:
@@ -568,6 +578,129 @@ async def auth_code(request: Request) -> Response:
         raise
     authorization_url = await _finish_login(state)
     return JSONResponse({"ok":True,"connected":True,"authorization_url":authorization_url})
+
+async def auth_qr_start(request: Request) -> Response:
+    if not _origin_ok(request):
+        return JSONResponse({"error":"Invalid origin"}, status_code=403)
+    sid = _sid(request)
+    if not sid:
+        return JSONResponse({"error":"Open the authentication page first"}, status_code=400)
+    oauth_state = request.query_params.get("oauth_state")
+    if oauth_state and not await oauth_provider.state_is_valid(oauth_state):
+        return JSONResponse({"error":"OAuth request expired or invalid. Restart connection from Grok."}, status_code=400)
+    async with pending_lock:
+        old = pending.pop(sid, None)
+        if old:
+            await old["client"].disconnect()
+        old_qr = pending_qr.pop(sid, None)
+        if old_qr:
+            task = old_qr.get("task")
+            if task and not task.done():
+                task.cancel()
+            await old_qr["client"].disconnect()
+        client = TelegramClient(StringSession(), int(os.environ["TELEGRAM_API_ID"]), os.environ["TELEGRAM_API_HASH"])
+        await client.connect()
+        try:
+            qr_login = await client.qr_login()
+        except Exception:
+            await client.disconnect()
+            _audit("telegram.login.qr_start_failed")
+            raise
+        buffer = BytesIO()
+        qrcode.make(qr_login.url).save(buffer, format="PNG")
+        qr_data_url = "data:image/png;base64," + base64.b64encode(buffer.getvalue()).decode("ascii")
+        state: dict[str, Any] = {
+            "sid": sid,
+            "client": client,
+            "qr_login": qr_login,
+            "oauth_state": oauth_state,
+            "created": time.time(),
+            "status": "pending",
+            "password_attempts": 0,
+        }
+
+        async def wait_for_qr() -> None:
+            try:
+                await qr_login.wait(timeout=120)
+                state["status"] = "authorized"
+            except SessionPasswordNeededError:
+                state["status"] = "password_required"
+            except asyncio.TimeoutError:
+                state["status"] = "expired"
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                state["status"] = "failed"
+                state["error_type"] = type(exc).__name__
+
+        state["task"] = asyncio.create_task(wait_for_qr())
+        pending_qr[sid] = state
+    _audit("telegram.login.qr_requested")
+    return JSONResponse({"status":"pending","qr_data_url":qr_data_url,"expires_in_seconds":120})
+
+
+async def auth_qr_status(request: Request) -> Response:
+    if not _origin_ok(request):
+        return JSONResponse({"error":"Invalid origin"}, status_code=403)
+    sid = _sid(request)
+    state = pending_qr.get(sid or "")
+    if not state or time.time() - state["created"] > 180:
+        if state:
+            pending_qr.pop(state["sid"], None)
+            await state["client"].disconnect()
+        return JSONResponse({"status":"expired"})
+    status = state["status"]
+    if status == "authorized":
+        authorization_url = await _finish_login(state)
+        pending_qr.pop(state["sid"], None)
+        return JSONResponse({"status":"connected","connected":True,"authorization_url":authorization_url})
+    if status == "password_required":
+        return JSONResponse({"status":"password_required"})
+    if status in {"expired", "failed"}:
+        pending_qr.pop(state["sid"], None)
+        await state["client"].disconnect()
+        _audit("telegram.login.qr_failed", reason=state.get("error_type", status))
+        return JSONResponse({"status":status,"error":"QR login expired or failed. Generate a new QR code."})
+    return JSONResponse({"status":"pending"})
+
+
+async def auth_qr_password(request: Request) -> Response:
+    if not _origin_ok(request):
+        return JSONResponse({"error":"Invalid origin"}, status_code=403)
+    sid = _sid(request)
+    state = pending_qr.get(sid or "")
+    if not state or state.get("status") != "password_required" or time.time() - state["created"] > 900:
+        return JSONResponse({"error":"No active QR two-step challenge"}, status_code=400)
+    state["password_attempts"] += 1
+    if state["password_attempts"] > 5:
+        pending_qr.pop(state["sid"], None)
+        await state["client"].disconnect()
+        return JSONResponse({"error":"Too many password attempts. Start QR login again."}, status_code=429)
+    password = str((await request.json()).get("password",""))
+    if not password or len(password) > 1024:
+        return JSONResponse({"error":"Invalid password"}, status_code=400)
+    try:
+        await state["client"].sign_in(password=password)
+    except Exception:
+        _audit("telegram.login.qr_2fa_rejected")
+        return JSONResponse({"error":"Two-step password was rejected"}, status_code=401)
+    authorization_url = await _finish_login(state)
+    pending_qr.pop(state["sid"], None)
+    return JSONResponse({"ok":True,"connected":True,"authorization_url":authorization_url})
+
+
+async def auth_qr_cancel(request: Request) -> Response:
+    if not _origin_ok(request):
+        return JSONResponse({"error":"Invalid origin"}, status_code=403)
+    sid = _sid(request)
+    state = pending_qr.pop(sid or "", None)
+    if state:
+        task = state.get("task")
+        if task and not task.done():
+            task.cancel()
+        await state["client"].disconnect()
+    return JSONResponse({"ok":True,"cancelled":True})
+
 
 async def auth_password(request: Request) -> Response:
     if not _origin_ok(request):
@@ -1304,6 +1437,10 @@ app.add_route("/auth/start",auth_start,methods=["POST"])
 app.add_route("/auth/resend",auth_resend,methods=["POST"])
 app.add_route("/auth/code",auth_code,methods=["POST"])
 app.add_route("/auth/password",auth_password,methods=["POST"])
+app.add_route("/auth/qr/start",auth_qr_start,methods=["POST"])
+app.add_route("/auth/qr/status",auth_qr_status,methods=["POST"])
+app.add_route("/auth/qr/password",auth_qr_password,methods=["POST"])
+app.add_route("/auth/qr/cancel",auth_qr_cancel,methods=["POST"])
 app.add_route("/miniapp/approve",miniapp_approval_page,methods=["GET"])
 app.add_route("/miniapp/approve",miniapp_approval_submit,methods=["POST"])
 app.add_route("/health",_health,methods=["GET"])
@@ -1316,7 +1453,7 @@ class SecretPathASGI:
     async def __call__(self,scope:dict[str,Any],receive:Any,send:Any)->None:
         if scope["type"]=="http":
             path=scope.get("path","")
-            if path=="/health" or path=="/mcp" or path in {"/auth","/auth/start","/auth/resend","/auth/code","/auth/password","/miniapp/approve","/authorize","/token","/register","/revoke","/.well-known/oauth-authorization-server"} or path.startswith("/.well-known/oauth-protected-resource"):
+            if path=="/health" or path=="/mcp" or path in {"/auth","/auth/start","/auth/resend","/auth/code","/auth/password","/auth/qr/start","/auth/qr/status","/auth/qr/password","/auth/qr/cancel","/miniapp/approve","/authorize","/token","/register","/revoke","/.well-known/oauth-authorization-server"} or path.startswith("/.well-known/oauth-protected-resource"):
                 await self.inner(scope,receive,send)
                 return
             if not path.startswith(self.prefix+"/"):
