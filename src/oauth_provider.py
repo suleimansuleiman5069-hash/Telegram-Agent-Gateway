@@ -21,6 +21,7 @@ from mcp.server.auth.provider import (
     AuthorizeError,
     OAuthAuthorizationServerProvider,
     RefreshToken,
+    RegistrationError,
     TokenError,
     construct_redirect_uri,
 )
@@ -128,7 +129,18 @@ class TelegramOAuthProvider(
 
     async def register_client(self, client_info: OAuthClientInformationFull) -> None:
         if not client_info.client_id or not client_info.redirect_uris:
-            raise ValueError("OAuth client ID and redirect URIs are required")
+            raise RegistrationError("invalid_client_metadata", "OAuth client ID and redirect URIs are required")
+        if len(client_info.redirect_uris) > 10:
+            raise RegistrationError("invalid_client_metadata", "At most 10 redirect URIs are allowed")
+        for redirect_uri in client_info.redirect_uris:
+            parsed = urlparse(str(redirect_uri))
+            local_http = parsed.scheme == "http" and parsed.hostname in {"localhost", "127.0.0.1", "::1"}
+            if parsed.scheme != "https" and not local_http:
+                raise RegistrationError("invalid_redirect_uri", "Redirect URIs must use HTTPS except loopback development URLs")
+            if parsed.username or parsed.password or parsed.fragment:
+                raise RegistrationError("invalid_redirect_uri", "Redirect URIs cannot contain credentials or fragments")
+        if client_info.token_endpoint_auth_method not in {"none", "client_secret_post", "client_secret_basic"}:
+            raise RegistrationError("invalid_client_metadata", "Unsupported token endpoint authentication method")
         raw = self._seal(client_info.model_dump_json())
         with self._connect() as db:
             db.execute(
