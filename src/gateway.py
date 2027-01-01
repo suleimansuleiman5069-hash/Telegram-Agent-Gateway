@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 import hashlib
 import html
@@ -12,6 +13,7 @@ import re
 import secrets
 import sys
 import time
+from io import BytesIO
 from pathlib import Path
 from typing import Any
 from contextlib import AsyncExitStack, asynccontextmanager
@@ -30,6 +32,7 @@ from starlette.middleware.cors import CORSMiddleware
 from starlette.requests import Request
 from starlette.routing import Route
 from starlette.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
+import qrcode
 from pydantic import AnyHttpUrl
 from mcp.server.auth.settings import AuthSettings, ClientRegistrationOptions, RevocationOptions
 from mcp.server.auth.middleware.auth_context import get_access_token
@@ -260,6 +263,7 @@ async def _register_browser_tools(stack: AsyncExitStack) -> None:
     )
 
 pending: dict[str, dict[str, Any]] = {}
+pending_qr: dict[str, dict[str, Any]] = {}
 pending_miniapp_actions: dict[str, dict[str, Any]] = {}
 TELEGRAM_APPROVED_ACTIONS: dict[str, tuple[str, set[str], set[str]]] = {
     "send_message": ("send_message", {"bot_username", "text"}, {"bot_username", "text", "reply_to_msg_id", "topic_id", "parse_mode"}),
@@ -389,13 +393,16 @@ AUTH_HTML = """<!doctype html><html lang="en"><head><meta charset="utf-8">
 body{max-width:520px;margin:8vh auto;padding:20px}main{background:#171717;border:1px solid #383838;border-radius:18px;padding:24px}
 h1{font-size:22px}p{color:#bbb;line-height:1.55}label{display:block;margin:16px 0 6px}
 input{box-sizing:border-box;width:100%;padding:14px;border:1px solid #555;border-radius:10px;background:#090909;color:white;font-size:16px}
-button{margin-top:18px;width:100%;padding:14px;border:0;border-radius:10px;background:#d69a43;color:#111;font-weight:700;font-size:16px}
+button{margin-top:18px;width:100%;padding:14px;border:0;border-radius:10px;background:#d69a43;color:#111;font-weight:700;font-size:16px}.secondary{background:#333;color:#f5f5f5}#qrpanel{text-align:center;margin-top:18px}#qrimage{width:240px;height:240px;background:white;padding:10px;border-radius:12px;max-width:100%}
 #status{white-space:pre-wrap;margin-top:16px;color:#e8c98e}
 </style></head><body><main><h1>Connect your Telegram account</h1>
 <p>You are authorizing <strong>{{OAUTH_CLIENT}}</strong> to access your Telegram account with these permissions: {{OAUTH_SCOPES}}. Continue only if you initiated this connection in Grok.</p>
 <p>Enter your phone number, the code sent by Telegram and your optional two-step password on this page only. Never paste them into Grok or any chat.</p>
 <p>When Telegram selects “Telegram app”, check the verified Telegram service chat on this same account, including archived chats and notifications on every signed-in device. This is not an SMS request. Keep this page open while waiting.</p>
 <form id="phone"><label for="number">Phone number (international format)</label><input id="number" autocomplete="tel" placeholder="+213..." required><button>Send Telegram code</button></form>
+<button id="qrstart" class="secondary" type="button">Use QR login instead</button>
+<section id="qrpanel" hidden><p>Open Telegram on a device already signed in to this account, then go to Settings → Devices → Link Desktop Device and scan this QR code.</p><img id="qrimage" alt="Telegram QR login code"><button id="qrrefresh" type="button">Refresh QR code</button><button id="qrcancel" class="secondary" type="button">Cancel QR login</button></section>
+<form id="qrpassword" hidden><label for="qr-twofa">Two-step verification password</label><input id="qr-twofa" type="password" autocomplete="current-password" required><button>Complete QR sign-in</button></form>
 <form id="code" hidden><label for="otp">Telegram verification code</label><input id="otp" inputmode="numeric" autocomplete="one-time-code" required><button>Verify code</button></form>
 <button id="resend" type="button" hidden>Try next Telegram delivery method</button>
 <form id="password" hidden><label for="twofa">Two-step verification password</label><input id="twofa" type="password" autocomplete="current-password" required><button>Complete sign-in</button></form>
@@ -409,6 +416,13 @@ document.getElementById('phone').onsubmit=async e=>{e.preventDefault();statusBox
 resendButton.onclick=async()=>{resendButton.disabled=true;statusBox.textContent='Requesting the next delivery method from Telegram…';try{const r=await post('auth/resend',{});statusBox.textContent=r.data.message;setResend(r.data);}catch(x){statusBox.textContent=x.message;resendButton.disabled=false;}};
 document.getElementById('code').onsubmit=async e=>{e.preventDefault();statusBox.textContent='Verifying code…';try{const r=await post('auth/code',{code:document.getElementById('otp').value.trim()});if(r.status===428){document.getElementById('code').hidden=true;document.getElementById('password').hidden=false;statusBox.textContent='Enter your two-step verification password.';}else{document.getElementById('code').hidden=true;if(r.data.authorization_url){location.assign(r.data.authorization_url);return;}statusBox.textContent='Telegram connected. Return to Grok.';}}catch(x){statusBox.textContent=x.message;}};
 document.getElementById('password').onsubmit=async e=>{e.preventDefault();statusBox.textContent='Completing sign-in…';try{const r=await post('auth/password',{password:document.getElementById('twofa').value});document.getElementById('password').hidden=true;if(r.data.authorization_url){location.assign(r.data.authorization_url);return;}statusBox.textContent='Telegram connected. Return to Grok.';}catch(x){statusBox.textContent=x.message;}};
+let qrTimer=null;
+async function startQr(){statusBox.textContent='Generating a Telegram QR login code…';try{const r=await post('auth/qr/start',{});document.getElementById('phone').hidden=true;document.getElementById('code').hidden=true;document.getElementById('resend').hidden=true;document.getElementById('password').hidden=true;document.getElementById('qrstart').hidden=true;document.getElementById('qrpassword').hidden=true;document.getElementById('qrpanel').hidden=false;document.getElementById('qrimage').src=r.data.qr_data_url;statusBox.textContent='Scan using Telegram → Settings → Devices → Link Desktop Device. The QR expires after 120 seconds.';if(qrTimer)clearInterval(qrTimer);qrTimer=setInterval(checkQr,2000);}catch(x){statusBox.textContent=x.message;}}
+async function checkQr(){try{const r=await post('auth/qr/status',{});if(r.data.status==='pending')return;if(qrTimer)clearInterval(qrTimer);qrTimer=null;if(r.data.status==='password_required'){document.getElementById('qrpanel').hidden=true;document.getElementById('qrpassword').hidden=false;statusBox.textContent='Telegram requires your two-step verification password. Enter it here only.';return;}if(r.data.status==='connected'){document.getElementById('qrpanel').hidden=true;if(r.data.authorization_url){location.assign(r.data.authorization_url);return;}statusBox.textContent='Telegram connected. Return to Grok.';return;}document.getElementById('qrpanel').hidden=true;document.getElementById('qrstart').hidden=false;statusBox.textContent=r.data.error||'QR expired. Generate a new code.';}catch(x){if(qrTimer)clearInterval(qrTimer);qrTimer=null;document.getElementById('qrpanel').hidden=true;document.getElementById('qrstart').hidden=false;statusBox.textContent=x.message;}}
+document.getElementById('qrstart').onclick=startQr;
+document.getElementById('qrrefresh').onclick=startQr;
+document.getElementById('qrcancel').onclick=async()=>{if(qrTimer)clearInterval(qrTimer);qrTimer=null;try{await post('auth/qr/cancel',{});}catch(_){}document.getElementById('qrpanel').hidden=true;document.getElementById('phone').hidden=false;document.getElementById('qrstart').hidden=false;statusBox.textContent='QR login cancelled.';};
+document.getElementById('qrpassword').onsubmit=async e=>{e.preventDefault();statusBox.textContent='Completing QR sign-in…';try{const r=await post('auth/qr/password',{password:document.getElementById('qr-twofa').value});document.getElementById('qrpassword').hidden=true;if(r.data.authorization_url){location.assign(r.data.authorization_url);return;}statusBox.textContent='Telegram connected. Return to Grok.';}catch(x){statusBox.textContent=x.message;}};
 </script></body></html>"""
 
 def _sid(request: Request) -> str | None:
@@ -485,6 +499,12 @@ async def auth_start(request: Request) -> Response:
         old = pending.pop(sid, None)
         if old:
             await old["client"].disconnect()
+        old_qr = pending_qr.pop(sid, None)
+        if old_qr:
+            task = old_qr.get("task")
+            if task and not task.done():
+                task.cancel()
+            await old_qr["client"].disconnect()
         client = TelegramClient(StringSession(), int(os.environ["TELEGRAM_API_ID"]), os.environ["TELEGRAM_API_HASH"])
         await client.connect()
         try:
@@ -568,6 +588,129 @@ async def auth_code(request: Request) -> Response:
         raise
     authorization_url = await _finish_login(state)
     return JSONResponse({"ok":True,"connected":True,"authorization_url":authorization_url})
+
+async def auth_qr_start(request: Request) -> Response:
+    if not _origin_ok(request):
+        return JSONResponse({"error":"Invalid origin"}, status_code=403)
+    sid = _sid(request)
+    if not sid:
+        return JSONResponse({"error":"Open the authentication page first"}, status_code=400)
+    oauth_state = request.query_params.get("oauth_state")
+    if oauth_state and not await oauth_provider.state_is_valid(oauth_state):
+        return JSONResponse({"error":"OAuth request expired or invalid. Restart connection from Grok."}, status_code=400)
+    async with pending_lock:
+        old = pending.pop(sid, None)
+        if old:
+            await old["client"].disconnect()
+        old_qr = pending_qr.pop(sid, None)
+        if old_qr:
+            task = old_qr.get("task")
+            if task and not task.done():
+                task.cancel()
+            await old_qr["client"].disconnect()
+        client = TelegramClient(StringSession(), int(os.environ["TELEGRAM_API_ID"]), os.environ["TELEGRAM_API_HASH"])
+        await client.connect()
+        try:
+            qr_login = await client.qr_login()
+        except Exception:
+            await client.disconnect()
+            _audit("telegram.login.qr_start_failed")
+            raise
+        buffer = BytesIO()
+        qrcode.make(qr_login.url).save(buffer, format="PNG")
+        qr_data_url = "data:image/png;base64," + base64.b64encode(buffer.getvalue()).decode("ascii")
+        state: dict[str, Any] = {
+            "sid": sid,
+            "client": client,
+            "qr_login": qr_login,
+            "oauth_state": oauth_state,
+            "created": time.time(),
+            "status": "pending",
+            "password_attempts": 0,
+        }
+
+        async def wait_for_qr() -> None:
+            try:
+                await qr_login.wait(timeout=120)
+                state["status"] = "authorized"
+            except SessionPasswordNeededError:
+                state["status"] = "password_required"
+            except asyncio.TimeoutError:
+                state["status"] = "expired"
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                state["status"] = "failed"
+                state["error_type"] = type(exc).__name__
+
+        state["task"] = asyncio.create_task(wait_for_qr())
+        pending_qr[sid] = state
+    _audit("telegram.login.qr_requested")
+    return JSONResponse({"status":"pending","qr_data_url":qr_data_url,"expires_in_seconds":120})
+
+
+async def auth_qr_status(request: Request) -> Response:
+    if not _origin_ok(request):
+        return JSONResponse({"error":"Invalid origin"}, status_code=403)
+    sid = _sid(request)
+    state = pending_qr.get(sid or "")
+    if not state or time.time() - state["created"] > 180:
+        if state:
+            pending_qr.pop(state["sid"], None)
+            await state["client"].disconnect()
+        return JSONResponse({"status":"expired"})
+    status = state["status"]
+    if status == "authorized":
+        authorization_url = await _finish_login(state)
+        pending_qr.pop(state["sid"], None)
+        return JSONResponse({"status":"connected","connected":True,"authorization_url":authorization_url})
+    if status == "password_required":
+        return JSONResponse({"status":"password_required"})
+    if status in {"expired", "failed"}:
+        pending_qr.pop(state["sid"], None)
+        await state["client"].disconnect()
+        _audit("telegram.login.qr_failed", reason=state.get("error_type", status))
+        return JSONResponse({"status":status,"error":"QR login expired or failed. Generate a new QR code."})
+    return JSONResponse({"status":"pending"})
+
+
+async def auth_qr_password(request: Request) -> Response:
+    if not _origin_ok(request):
+        return JSONResponse({"error":"Invalid origin"}, status_code=403)
+    sid = _sid(request)
+    state = pending_qr.get(sid or "")
+    if not state or state.get("status") != "password_required" or time.time() - state["created"] > 900:
+        return JSONResponse({"error":"No active QR two-step challenge"}, status_code=400)
+    state["password_attempts"] += 1
+    if state["password_attempts"] > 5:
+        pending_qr.pop(state["sid"], None)
+        await state["client"].disconnect()
+        return JSONResponse({"error":"Too many password attempts. Start QR login again."}, status_code=429)
+    password = str((await request.json()).get("password",""))
+    if not password or len(password) > 1024:
+        return JSONResponse({"error":"Invalid password"}, status_code=400)
+    try:
+        await state["client"].sign_in(password=password)
+    except Exception:
+        _audit("telegram.login.qr_2fa_rejected")
+        return JSONResponse({"error":"Two-step password was rejected"}, status_code=401)
+    authorization_url = await _finish_login(state)
+    pending_qr.pop(state["sid"], None)
+    return JSONResponse({"ok":True,"connected":True,"authorization_url":authorization_url})
+
+
+async def auth_qr_cancel(request: Request) -> Response:
+    if not _origin_ok(request):
+        return JSONResponse({"error":"Invalid origin"}, status_code=403)
+    sid = _sid(request)
+    state = pending_qr.pop(sid or "", None)
+    if state:
+        task = state.get("task")
+        if task and not task.done():
+            task.cancel()
+        await state["client"].disconnect()
+    return JSONResponse({"ok":True,"cancelled":True})
+
 
 async def auth_password(request: Request) -> Response:
     if not _origin_ok(request):
@@ -1304,6 +1447,10 @@ app.add_route("/auth/start",auth_start,methods=["POST"])
 app.add_route("/auth/resend",auth_resend,methods=["POST"])
 app.add_route("/auth/code",auth_code,methods=["POST"])
 app.add_route("/auth/password",auth_password,methods=["POST"])
+app.add_route("/auth/qr/start",auth_qr_start,methods=["POST"])
+app.add_route("/auth/qr/status",auth_qr_status,methods=["POST"])
+app.add_route("/auth/qr/password",auth_qr_password,methods=["POST"])
+app.add_route("/auth/qr/cancel",auth_qr_cancel,methods=["POST"])
 app.add_route("/miniapp/approve",miniapp_approval_page,methods=["GET"])
 app.add_route("/miniapp/approve",miniapp_approval_submit,methods=["POST"])
 app.add_route("/health",_health,methods=["GET"])
@@ -1316,7 +1463,7 @@ class SecretPathASGI:
     async def __call__(self,scope:dict[str,Any],receive:Any,send:Any)->None:
         if scope["type"]=="http":
             path=scope.get("path","")
-            if path=="/health" or path=="/mcp" or path in {"/auth","/auth/start","/auth/resend","/auth/code","/auth/password","/miniapp/approve","/authorize","/token","/register","/revoke","/.well-known/oauth-authorization-server"} or path.startswith("/.well-known/oauth-protected-resource"):
+            if path=="/health" or path=="/mcp" or path in {"/auth","/auth/start","/auth/resend","/auth/code","/auth/password","/auth/qr/start","/auth/qr/status","/auth/qr/password","/auth/qr/cancel","/miniapp/approve","/authorize","/token","/register","/revoke","/.well-known/oauth-authorization-server"} or path.startswith("/.well-known/oauth-protected-resource"):
                 await self.inner(scope,receive,send)
                 return
             if not path.startswith(self.prefix+"/"):

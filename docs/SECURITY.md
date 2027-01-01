@@ -2,6 +2,7 @@
 
 - Never commit `.env`, Telegram API credentials, OTPs, 2FA passwords, session strings, cookies, or the encryption key.
 - Telegram login codes and 2FA passwords are accepted only by the owner's HTTPS browser page.
+- QR login tokens are rendered only in the owner's no-store HTTPS page. Scanning requires an already authorized Telegram app session; the QR token is short-lived and never exposed as an MCP tool result.
 - The Telegram session is encrypted at rest and written atomically with file mode 0600.
 - OAuth Authorization Code uses PKCE S256. Redirect URIs must be HTTPS except loopback development URLs; credentials and fragments are rejected.
 - OAuth client metadata is encrypted at rest. Raw access and refresh tokens are not stored; token hashes are stored in SQLite.
