@@ -34,7 +34,7 @@ jobs:
           SESSION_ENCRYPTION_KEY: MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDA=
           DATA_DIR: /tmp/tg-gateway-ci
           PYTHONPATH: src:vendor/fire162-telegram-mcp
-        run: python -c "import gateway; from telegram_service import telegram_service; import inspect; assert 'bot_username' in inspect.signature(telegram_service.search_messages).parameters; assert 'text' in inspect.signature(telegram_service.send_message).parameters"
+        run: python -c "import gateway; from telegram_service import telegram_service; import inspect; assert 'bot_username' in inspect.signature(telegram_service.search_messages).parameters; assert 'text' in inspect.signature(telegram_service.send_message).parameters; assert gateway.mcp.settings.transport_security.enable_dns_rebinding_protection; assert gateway.mcp.settings.transport_security.allowed_hosts == ['example.invalid', 'example.invalid:*']; assert gateway.mcp.settings.transport_security.allowed_origins == ['https://example.invalid']"
       - name: Validate Docker Compose runtime wiring
         env:
           DOMAIN: example.invalid
