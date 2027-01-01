@@ -321,35 +321,38 @@ async def auth_start(request: Request) -> Response:
 async def auth_resend(request: Request) -> Response:
     if not _origin_ok(request):
         return JSONResponse({"error":"Invalid origin"}, status_code=403)
-    state = pending.get(_sid(request) or "")
-    if not state or time.time()-state["created"] > 900:
-        return JSONResponse({"error":"Login challenge expired. Start again."}, status_code=400)
-    if not state.get("next_type"):
-        return JSONResponse({"error":"Telegram has not offered another delivery method for this challenge."}, status_code=409)
-    remaining = state.get("retry_after_at", 0) - time.time()
-    if remaining > 0:
-        return JSONResponse({"error":"Telegram's retry interval has not elapsed.","retry_after_seconds":int(remaining)+1}, status_code=429)
-    try:
-        sent = await state["client"](ResendCodeRequest(state["phone"], state["phone_code_hash"]))
-    except Exception as exc:
-        _audit("telegram.login.resend_failed", error_type=type(exc).__name__)
-        seconds = getattr(exc, "seconds", None)
-        if isinstance(seconds, int) and seconds > 0:
-            return JSONResponse({"error":"Telegram rate-limited the next delivery attempt.","retry_after_seconds":seconds}, status_code=429)
-        return JSONResponse({"error":"Telegram could not issue the next delivery method. Keep the current challenge and try again only when Telegram permits."}, status_code=502)
-    sent_type = type(sent.type).__name__
-    next_type = type(sent.next_type).__name__ if getattr(sent, "next_type", None) is not None else None
-    timeout = getattr(sent, "timeout", None)
-    state.update({"phone_code_hash":sent.phone_code_hash,"created":time.time(),"attempts":0,"next_type":next_type,"retry_after_at":time.time()+(timeout or 0)})
-    _audit("telegram.login.code_resent", delivery_type=sent_type, next_delivery_type=next_type, retry_after_seconds=timeout)
-    delivery_labels = {"SentCodeTypeApp":"Telegram app notification","SentCodeTypeSms":"SMS","SentCodeTypeCall":"phone call","SentCodeTypeFlashCall":"flash call","SentCodeTypeMissedCall":"missed call","SentCodeTypeEmailCode":"email"}
-    details = [f"Telegram accepted the next delivery request. Delivery method: {delivery_labels.get(sent_type, sent_type)}.", f"Telegram delivery type: {sent_type}."]
-    if next_type:
-        details.append(f"Next delivery option: {next_type}.")
-    if timeout is not None:
-        details.append(f"Retry interval: {timeout} seconds.")
-    details.append("Check the delivery channel above. Do not request repeated codes.")
-    return JSONResponse({"ok":True,"message":"\n".join(details),"delivery_type":sent_type,"next_delivery_type":next_type,"retry_after_seconds":timeout})
+    async with pending_lock:
+        state = pending.get(_sid(request) or "")
+        if not state or time.time()-state["created"] > 900:
+            return JSONResponse({"error":"Login challenge expired. Start again."}, status_code=400)
+        if not state.get("next_type"):
+            return JSONResponse({"error":"Telegram has not offered another delivery method for this challenge."}, status_code=409)
+        remaining = state.get("retry_after_at", 0) - time.time()
+        if remaining > 0:
+            return JSONResponse({"error":"Telegram's retry interval has not elapsed.","retry_after_seconds":int(remaining)+1}, status_code=429)
+        try:
+            sent = await state["client"](ResendCodeRequest(state["phone"], state["phone_code_hash"]))
+        except Exception as exc:
+            _audit("telegram.login.resend_failed", error_type=type(exc).__name__)
+            seconds = getattr(exc, "seconds", None)
+            if isinstance(seconds, int) and seconds > 0:
+                return JSONResponse({"error":"Telegram rate-limited the next delivery attempt.","retry_after_seconds":seconds}, status_code=429)
+            return JSONResponse({"error":"Telegram could not issue the next delivery method. Keep the current challenge and try again only when Telegram permits."}, status_code=502)
+        if not hasattr(sent, "type") or not hasattr(sent, "phone_code_hash"):
+            return JSONResponse({"error":"Telegram returned an unsupported authentication response."}, status_code=502)
+        sent_type = type(sent.type).__name__
+        next_type = type(sent.next_type).__name__ if getattr(sent, "next_type", None) is not None else None
+        timeout = getattr(sent, "timeout", None)
+        state.update({"phone_code_hash":sent.phone_code_hash,"created":time.time(),"attempts":0,"next_type":next_type,"retry_after_at":time.time()+(timeout or 0)})
+        _audit("telegram.login.code_resent", delivery_type=sent_type, next_delivery_type=next_type, retry_after_seconds=timeout)
+        delivery_labels = {"SentCodeTypeApp":"Telegram app notification","SentCodeTypeSms":"SMS","SentCodeTypeCall":"phone call","SentCodeTypeFlashCall":"flash call","SentCodeTypeMissedCall":"missed call","SentCodeTypeEmailCode":"email"}
+        details = [f"Telegram accepted the next delivery request. Delivery method: {delivery_labels.get(sent_type, sent_type)}.", f"Telegram delivery type: {sent_type}."]
+        if next_type:
+            details.append(f"Next delivery option: {next_type}.")
+        if timeout is not None:
+            details.append(f"Retry interval: {timeout} seconds.")
+        details.append("Check the delivery channel above. Do not request repeated codes.")
+        return JSONResponse({"ok":True,"message":"\\n".join(details),"delivery_type":sent_type,"next_delivery_type":next_type,"retry_after_seconds":timeout})
 
 async def auth_code(request: Request) -> Response:
     if not _origin_ok(request):
