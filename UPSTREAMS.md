@@ -17,6 +17,10 @@ All entries below are public GitHub repositories. Their source is fetched separa
 | [nguyenvanduocit/telegram-mcp](https://github.com/nguyenvanduocit/telegram-mcp) | vendor/nguyenvanduocit-telegram-mcp | b57f47d93ed1d3e05fe615db5640a05740aea043 | No license declared | Go-based user-account MCP with 59 tools, compound workflows, HTTP transport and MCP-driven phone/code/2FA login; reference only pending license review |
 | [Deus-org/tma-devkit](https://github.com/Deus-org/tma-devkit) | vendor/tma-devkit | d79e5b1c8e8d6a0df803c22510a4b92ea0dfffbe | MIT | Mini App bridge emulator and 8 MCP debugging tools; development/testing only, not a real logged-in Telegram client |
 
+## License note
+
+The DaymaNKinG990 TMA test framework and Nguyen Van Duoc Telegram MCP had no declared license at the inspected commits. They are pinned as reference submodules only and are not copied or redistributed. TMA DevKit is MIT licensed but emulates the Mini App bridge for development/testing; it is not a substitute for a real Telegram WebView session.
+
 ## Integration policy
 
 - These repositories are not all interchangeable runtime servers. Several are alternative implementations with different languages, transports, and authentication models.
