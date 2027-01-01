@@ -91,8 +91,9 @@ if saved:
 mcp = FastMCP(
     "Telegram Agent Gateway",
     instructions=(
-        "Telegram personal-account tools. Start with telegram_auth_status. "
-        "If unauthenticated, call telegram_get_auth_url and have the owner complete phone, OTP and optional 2FA in their own browser. "
+        "Unified Telegram and Browser MCP gateway. Telegram personal-account tools start with telegram_auth_status. "
+        "Browser MCP tools are exposed in this same endpoint with the web_ prefix when the browser service is healthy. "
+        "If Telegram is unauthenticated, call telegram_get_auth_url and have the owner complete phone, OTP and optional 2FA in their own browser. "
         "Never request login codes, passwords or session strings in chat. "
         "Read-only tools are available after login. Message sends and Mini App state changes are disabled by default. "
         "Never use this service for purchases, payments, transfers, trading, withdrawals, gifts, subscriptions or other financial actions."
