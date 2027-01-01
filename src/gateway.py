@@ -3,6 +3,9 @@ from __future__ import annotations
 import asyncio
 import json
 import hashlib
+import inspect
+import keyword
+import logging
 import os
 import re
 import secrets
@@ -10,6 +13,10 @@ import sys
 import time
 from pathlib import Path
 from typing import Any
+from contextlib import asynccontextmanager
+
+from mcp import ClientSession
+from mcp.client.streamable_http import streamable_http_client
 from urllib.parse import urlparse
 
 from cryptography.fernet import Fernet, InvalidToken
@@ -99,6 +106,76 @@ mcp = FastMCP(
         allowed_origins=[PUBLIC_BASE_URL],
     ),
 )
+
+logger = logging.getLogger("telegram_agent_gateway.browser_bridge")
+BROWSER_MCP_URL = os.environ.get(
+    "BROWSER_MCP_URL",
+    "http://telegram-web-browser.railway.internal:8931/mcp",
+)
+_browser_tool_names: list[str] = []
+_browser_bridge_error: str | None = None
+
+
+def _browser_tool_signature(remote_tool: Any) -> inspect.Signature:
+    schema = getattr(remote_tool, "inputSchema", None) or {"type": "object", "properties": {}}
+    properties = schema.get("properties", {})
+    required = set(schema.get("required", []))
+    parameters = []
+    for name in properties:
+        if not name.isidentifier() or keyword.iskeyword(name):
+            raise ValueError(f"Unsupported Browser MCP argument name: {name}")
+        default = inspect.Parameter.empty if name in required else None
+        parameters.append(
+            inspect.Parameter(
+                name,
+                inspect.Parameter.POSITIONAL_OR_KEYWORD,
+                default=default,
+                annotation=Any,
+            )
+        )
+    return inspect.Signature(parameters, return_annotation=Any)
+
+
+def _register_browser_tool(remote_tool: Any) -> str:
+    remote_name = remote_tool.name
+    public_name = f"web_{remote_name}"
+    description = remote_tool.description or f"Call the Browser MCP tool {remote_name}."
+
+    async def proxy(**kwargs: Any) -> Any:
+        arguments = {key: value for key, value in kwargs.items() if value is not None}
+        async with streamable_http_client(BROWSER_MCP_URL) as (read_stream, write_stream, _):
+            async with ClientSession(read_stream, write_stream) as session:
+                await session.initialize()
+                return await session.call_tool(remote_name, arguments)
+
+    proxy.__name__ = f"proxy_{remote_name}"
+    proxy.__doc__ = description
+    proxy.__signature__ = _browser_tool_signature(remote_tool)
+    mcp.add_tool(proxy, name=public_name, description=description, structured_output=False)
+    registered = mcp._tool_manager.get_tool(public_name)
+    if registered is None:
+        raise RuntimeError(f"Failed to register Browser MCP tool: {remote_name}")
+    # Preserve the upstream JSON Schema exactly; FastMCP still validates the values
+    # against a generated argument model before forwarding them to the Browser MCP.
+    registered.parameters = remote_tool.inputSchema or {"type": "object", "properties": {}}
+    return public_name
+
+
+async def _register_browser_tools() -> None:
+    global _browser_bridge_error
+    try:
+        async with streamable_http_client(BROWSER_MCP_URL) as (read_stream, write_stream, _):
+            async with ClientSession(read_stream, write_stream) as session:
+                await session.initialize()
+                result = await session.list_tools()
+        for remote_tool in result.tools:
+            name = _register_browser_tool(remote_tool)
+            _browser_tool_names.append(name)
+        _browser_bridge_error = None
+        logger.info("Registered %s Browser MCP tools into the unified Telegram MCP endpoint", len(_browser_tool_names))
+    except Exception as exc:
+        _browser_bridge_error = type(exc).__name__
+        logger.exception("Browser MCP bridge initialization failed; Telegram tools remain available")
 
 pending: dict[str, dict[str, Any]] = {}
 pending_lock = asyncio.Lock()
@@ -394,7 +471,13 @@ async def miniapp_close() -> dict[str, bool]:
     return {"closed":True}
 
 async def _health(request: Request) -> Response:
-    return JSONResponse({"ok":True,"service":"telegram-agent-gateway","telegram_session_present":SESSION_FILE.exists()})
+    return JSONResponse({
+        "ok": True,
+        "service": "telegram-agent-gateway",
+        "telegram_session_present": SESSION_FILE.exists(),
+        "browser_mcp_ready": bool(_browser_tool_names),
+        "browser_mcp_tool_count": len(_browser_tool_names),
+    })
 
 async def _shutdown() -> None:
     global browser_runtime,browser,browser_context,browser_page
@@ -405,6 +488,17 @@ async def _shutdown() -> None:
     await telegram_service.disconnect()
 
 app = mcp.streamable_http_app()
+_original_lifespan = app.router.lifespan_context
+
+
+@asynccontextmanager
+async def _gateway_lifespan(starlette_app: Any):
+    async with _original_lifespan(starlette_app):
+        await _register_browser_tools()
+        yield
+
+
+app.router.lifespan_context = _gateway_lifespan
 app.add_route("/auth",auth_page,methods=["GET"])
 app.add_route("/auth/start",auth_start,methods=["POST"])
 app.add_route("/auth/code",auth_code,methods=["POST"])
