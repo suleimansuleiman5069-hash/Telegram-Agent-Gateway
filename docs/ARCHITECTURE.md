@@ -2,7 +2,7 @@
 
 ## Unified MCP Gateway
 
-FastMCP exposes one Streamable HTTP resource at `/mcp`. The Telegram account tools and Browser MCP tools are registered on the same server; browser tools use the `web_*` prefix and connect to the internal Playwright service over Railway/Docker private networking. Grok should create one connector only.
+FastMCP exposes one Streamable HTTP resource at `/mcp`. Telegram account tools and Browser MCP tools are registered on the same server; browser tools use the `web_*` prefix and connect to the internal Playwright service over Railway/Docker private networking. Grok should create one connector only.
 
 The former secret-path MCP URL remains available as a compatibility route. New clients should use OAuth at the public `/mcp` endpoint.
 
@@ -21,9 +21,9 @@ The gateway implements OAuth Authorization Code with PKCE S256 using the MCP Pyt
 
 The gateway remains single-account and single-process. Do not scale replicas against the same Telegram session or SQLite volume.
 
-## Telegram engine
+## Telegram engine and account surface
 
-Fire162/telegram-mcp is the primary Telethon engine. Its TelegramService exposes account dialogs, message search/history, Mini App WebView URL resolution, and inline-button primitives. The gateway imports the pinned telegram_service module and deliberately does not expose its arbitrary Python execution tool.
+Fire162/telegram-mcp is the primary Telethon engine. The gateway exposes reviewed methods for account profile, dialogs, messages, contacts, saved messages, media, user/chat profiles, permissions, pinned/scheduled messages, admin logs, chat exports, and bot discovery. It deliberately does not expose the upstream arbitrary Python execution tool or destructive chat-management methods.
 
 ## Browser and Mini Apps
 
@@ -31,6 +31,8 @@ The Browser MCP service is an internal upstream bridged into the unified FastMCP
 
 A standalone Chromium page is not automatically equivalent to the native Telegram WebApp parent-frame JavaScript Bridge. Mini App behavior must be validated per app; do not claim universal bridge compatibility.
 
+Mini App inspection is read-only by default. A click/fill request creates a short-lived, one-time approval capability. The approval page requires the owner browser session established during Telegram sign-in, validates the same-origin POST, rechecks the snapshot and element, and then executes only the exact approved action. The MCP agent cannot self-approve. Credential, payment, wallet, and high-impact controls are rejected before approval. This is an additional safety gate, not a guarantee that arbitrary Mini App semantics can be classified perfectly.
+
 ## Upstream integration
 
-The ten related public repositories are pinned as Git submodules. They remain separate upstream projects, retaining their original histories and license files. Only Fire162 is imported as the Telegram runtime engine in this integration. Other sources remain references; do not start multiple user-account clients against one session.
+The related public repositories are pinned as Git submodules. They remain separate upstream projects, retaining their original histories and license files. Only Fire162 is imported as the Telegram runtime engine in this integration. Other sources remain references; do not start multiple user-account clients against one session.
