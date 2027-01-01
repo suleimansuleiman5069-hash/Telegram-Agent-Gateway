@@ -263,10 +263,10 @@ async def telegram_get_chat_history(chat: str, limit: int = 30) -> list[dict[str
     return await telegram_service.get_chat_history(bot_username=chat,limit=limit)
 
 @mcp.tool()
-async def telegram_open_mini_app(bot: str, message_id: int | None = None, button_text: str | None = None, start_param: str | None = None) -> dict[str, Any]:
+async def telegram_open_mini_app(bot: str, message_id: int | None = None, button_text: str | None = None, button_index: int | None = None, start_param: str | None = None) -> dict[str, Any]:
     """Open the real authenticated Telegram Mini App WebView in an isolated browser. Does not click, submit or purchase."""
     global browser_runtime,browser,browser_context,browser_page,active_app,last_snapshot_id,last_elements
-    result = await telegram_service.get_web_app_url(bot_username=bot,message_id=message_id,button_text=button_text,start_param=start_param)
+    result = await telegram_service.get_web_app_url(bot_username=bot,message_id=message_id,button_text=button_text,button_index=button_index,start_param=start_param)
     url = result.get("web_app_url","")
     if not url.startswith("https://"):
         raise RuntimeError("Telegram did not return a valid HTTPS Mini App URL")
@@ -345,7 +345,10 @@ async def miniapp_fill(element_index: int, snapshot_id: str, value: str, purpose
     if element["tag"] not in {"input","textarea","select"} or not element["visible"] or element["disabled"]:
         raise ValueError("Selected element is not an editable visible field")
     locator = browser_page.locator("button, a[href], input, textarea, select, [role=button]").nth(element_index)
-    await locator.fill(value,timeout=10000)
+    if element["tag"] == "select":
+        await locator.select_option(value,timeout=10000)
+    else:
+        await locator.fill(value,timeout=10000)
     last_snapshot_id = None
     _audit("miniapp.fill",bot=(active_app or {}).get("bot"),purpose=purpose[:160],element_index=element_index,tag=element["tag"])
     return {"filled":True,"submitted":False,"purpose":purpose,"next_step":"Review the form and take a fresh snapshot; no submit action was performed"}
