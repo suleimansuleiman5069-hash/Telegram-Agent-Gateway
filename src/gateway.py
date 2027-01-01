@@ -38,6 +38,7 @@ sys.path.insert(0, str(UPSTREAM))
 from telethon import TelegramClient
 from telethon.errors import SessionPasswordNeededError
 from telethon.sessions import StringSession
+from telethon.tl.functions.auth import ResendCodeRequest
 from telegram_service import telegram_service
 
 MCP_PATH_SECRET = os.environ.get("MCP_PATH_SECRET", "")
@@ -329,7 +330,7 @@ async def auth_resend(request: Request) -> Response:
     if remaining > 0:
         return JSONResponse({"error":"Telegram's retry interval has not elapsed.","retry_after_seconds":int(remaining)+1}, status_code=429)
     try:
-        sent = await state["client"].resend_code(state["phone"], state["phone_code_hash"])
+        sent = await state["client"](ResendCodeRequest(state["phone"], state["phone_code_hash"]))
     except Exception as exc:
         _audit("telegram.login.resend_failed", error_type=type(exc).__name__)
         seconds = getattr(exc, "seconds", None)
