@@ -1,0 +1,30 @@
+[submodule "vendor/fire162-telegram-mcp"]
+	path = vendor/fire162-telegram-mcp
+	url = https://github.com/Fire162/telegram-mcp.git
+[submodule "vendor/telegram-mcp-org"]
+	path = vendor/telegram-mcp-org
+	url = https://github.com/Telegram-mcp/telegram-mcp.git
+[submodule "vendor/beautyfree-mcp-telegram"]
+	path = vendor/beautyfree-mcp-telegram
+	url = https://github.com/beautyfree/mcp-telegram.git
+[submodule "vendor/overpod-mcp-telegram"]
+	path = vendor/overpod-mcp-telegram
+	url = https://github.com/mcp-telegram/mcp-telegram.git
+[submodule "vendor/better-telegram-mcp"]
+	path = vendor/better-telegram-mcp
+	url = https://github.com/rhkiswani/better-telegram-mcp.git
+[submodule "vendor/telegram-userbot"]
+	path = vendor/telegram-userbot
+	url = https://github.com/sdaveas/telegram-userbot.git
+[submodule "vendor/telemcp"]
+	path = vendor/telemcp
+	url = https://github.com/telemcp/telemcp.git
+[submodule "vendor/tolmachov-mcp-telegram"]
+	path = vendor/tolmachov-mcp-telegram
+	url = https://github.com/tolmachov/mcp-telegram.git
+[submodule "vendor/pokkop-mcp-telegram-local"]
+	path = vendor/pokkop-mcp-telegram-local
+	url = https://github.com/pokkop280/mcp-telegram-local.git
+[submodule "vendor/tma-test-framework"]
+	path = vendor/tma-test-framework
+	url = https://github.com/DaymaNKinG990/tma-test-framework.git
