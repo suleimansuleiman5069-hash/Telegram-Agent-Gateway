@@ -290,6 +290,25 @@ def _validate_telegram_action(action_name: str, arguments: dict[str, Any]) -> tu
     for key in ("text", "new_text", "caption", "question", "title", "about", "address", "purpose"):
         if key in args and args[key] is not None and (not isinstance(args[key], str) or len(args[key]) > 4096):
             raise ValueError(f"{key} must be text no longer than 4096 characters")
+    for key in ("message_id", "reply_to_msg_id", "topic_id", "max_id", "option_index", "correct_option_id", "filter_id", "button_index", "duration_seconds", "schedule_in_seconds", "expire_in_seconds", "usage_limit", "timeout_seconds"):
+        value = args.get(key)
+        if value is not None and (isinstance(value, bool) or not isinstance(value, int)):
+            raise ValueError(f"{key} must be an integer")
+    for key in ("message_id", "reply_to_msg_id", "topic_id", "max_id"):
+        if args.get(key) is not None and args[key] <= 0:
+            raise ValueError(f"{key} must be positive")
+    if args.get("button_index") is not None and args["button_index"] < 0:
+        raise ValueError("button_index cannot be negative")
+    if action_name == "send_reaction" and (not args["reaction"] or len(args["reaction"]) > 16):
+        raise ValueError("reaction must be a non-empty emoji or reaction identifier")
+    if action_name == "schedule_message" and args.get("schedule_in_seconds") is None and not args.get("schedule_date_iso"):
+        raise ValueError("Provide schedule_in_seconds or schedule_date_iso")
+    if action_name == "mute_chat" and args.get("duration_seconds") is not None and not 60 <= args["duration_seconds"] <= 31_536_000:
+        raise ValueError("duration_seconds must be between one minute and one year")
+    if action_name == "send_chat_action" and args.get("action", "typing") not in {"typing", "upload_photo", "record_video", "upload_video", "record_audio", "upload_audio", "upload_document", "choose_sticker", "find_location", "record_round", "upload_round"}:
+        raise ValueError("Unsupported chat action")
+    if action_name == "edit_chat_info" and not args.get("title") and not args.get("about"):
+        raise ValueError("Provide title or about to edit")
     if action_name in {"send_message", "edit_message", "save_draft", "schedule_message", "send_saved_message"}:
         text_value = args.get("text", args.get("new_text", ""))
         if not isinstance(text_value, str) or not text_value.strip():
