@@ -264,6 +264,7 @@ async def _register_browser_tools(stack: AsyncExitStack) -> None:
 
 pending: dict[str, dict[str, Any]] = {}
 pending_qr: dict[str, dict[str, Any]] = {}
+pending_miniapp_actions: dict[str, dict[str, Any]] = {}  # retained for legacy status-tool compatibility
 TELEGRAM_APPROVED_ACTIONS: dict[str, tuple[str, set[str], set[str]]] = {
     "send_message": ("send_message", {"bot_username", "text"}, {"bot_username", "text", "reply_to_msg_id", "topic_id", "parse_mode"}),
     "edit_message": ("edit_message", {"bot_username", "message_id", "new_text"}, {"bot_username", "message_id", "new_text", "parse_mode"}),
