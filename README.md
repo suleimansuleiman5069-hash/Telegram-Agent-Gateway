@@ -41,7 +41,7 @@ Bulk messaging, arbitrary Python execution, deleting chat history/chats, payment
 
 ## Current verification boundary
 
-- **Deployed:** commit `db25bad` merged to `main`; Railway Gateway and Browser services report `SUCCESS`.
+- **Deployed:** commit `d72fcc0` merged to `main`; Railway Gateway and Browser services report `SUCCESS`.
 - **Runtime verified:** Gateway startup logs confirm 25 Browser MCP tools registered through the private bridge.
 - **CI verified:** compilation, unit tests, gateway import, upstream adapter wiring, Docker Compose validation, and production image build passed for the preceding deployment.
 - **Not yet verified end-to-end:** Grok OAuth callback, real Telegram OTP/2FA completion, authenticated MCP tool calls, owner approval round-trip, and app-specific Mini App compatibility.
