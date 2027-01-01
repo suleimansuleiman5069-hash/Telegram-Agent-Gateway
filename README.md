@@ -25,8 +25,8 @@
 
 - `telegram_get_auth_url` و`telegram_auth_status`
 - `telegram_list_dialogs` و`telegram_search_messages` و`telegram_get_chat_history`
-- `telegram_get_mini_app_url` و`telegram_open_mini_app`
-- `miniapp_snapshot` و`miniapp_click` و`miniapp_fill`
+- `telegram_open_mini_app` لاستخراج WebView الموثق وفتحه داخلياً دون كشف رابط الجلسة الموقّع
+- `miniapp_snapshot` لاكتشاف عناصر الواجهة وإصدار Snapshot ID مؤقت، و`miniapp_click` و`miniapp_fill` لتنفيذ تفاعل مربوط باللقطة
 - `telegram_send_message`
 
 عمليات الكتابة وMini App actions معطلة افتراضياً بعلامات إعدادات الخادم. لا توجد أدوات دفع أو شراء أو تحويل أو تداول أو سحب أو تنفيذ كود Python عشوائي.
