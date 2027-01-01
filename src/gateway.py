@@ -111,7 +111,7 @@ button{margin-top:18px;width:100%;padding:14px;border:0;border-radius:10px;backg
 <form id="password" hidden><label for="twofa">Two-step verification password</label><input id="twofa" type="password" autocomplete="current-password" required><button>Complete sign-in</button></form>
 <div id="status" role="status"></div></main><script>
 const statusBox=document.getElementById('status');
-async function post(path,data){const r=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});const j=await r.json();if(!r.ok&&r.status!==428)throw new Error(j.detail||j.error||'Request failed');return {status:r.status,data:j};}
+const base=location.pathname.replace(/\\/auth$/,'');\nasync function post(path,data){const r=await fetch(base+'/'+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});const j=await r.json();if(!r.ok&&r.status!==428)throw new Error(j.detail||j.error||'Request failed');return {status:r.status,data:j};}
 document.getElementById('phone').onsubmit=async e=>{e.preventDefault();statusBox.textContent='Requesting Telegram code…';try{const r=await post('auth/start',{phone:document.getElementById('number').value.trim()});document.getElementById('phone').hidden=true;document.getElementById('code').hidden=false;statusBox.textContent=r.data.message;}catch(x){statusBox.textContent=x.message;}};
 document.getElementById('code').onsubmit=async e=>{e.preventDefault();statusBox.textContent='Verifying code…';try{const r=await post('auth/code',{code:document.getElementById('otp').value.trim()});if(r.status===428){document.getElementById('code').hidden=true;document.getElementById('password').hidden=false;statusBox.textContent='Enter your two-step verification password.';}else{document.getElementById('code').hidden=true;statusBox.textContent='Telegram connected. Return to Grok.';}}catch(x){statusBox.textContent=x.message;}};
 document.getElementById('password').onsubmit=async e=>{e.preventDefault();statusBox.textContent='Completing sign-in…';try{await post('auth/password',{password:document.getElementById('twofa').value});document.getElementById('password').hidden=true;statusBox.textContent='Telegram connected. Return to Grok.';}catch(x){statusBox.textContent=x.message;}};
@@ -132,9 +132,10 @@ async def _require_client():
 
 async def _finish_login(state: dict[str, Any]) -> None:
     client: TelegramClient = state["client"]
-    _save_session(client.session.save())
+    session_value = client.session.save()
+    _save_session(session_value)
     await client.disconnect()
-    os.environ["TELEGRAM_SESSION"] = _load_session() and client.session.save() or ""
+    os.environ["TELEGRAM_SESSION"] = session_value
     os.environ.pop("TELEGRAM_SESSION_PATH", None)
     if getattr(telegram_service, "client", None) is not None:
         await telegram_service.disconnect()
@@ -243,7 +244,7 @@ async def telegram_search_messages(chat: str, query: str, limit: int = 30) -> li
     """Search message history in a selected chat; read-only."""
     if not query.strip() or len(query)>200 or not 1 <= limit <= 100:
         raise ValueError("Invalid query or limit")
-    return await telegram_service.search_messages(chat_identifier=chat,query=query,limit=limit)
+    return await telegram_service.search_messages(bot_username=chat,query=query,limit=limit)
 
 @mcp.tool()
 async def telegram_get_chat_history(chat: str, limit: int = 30) -> list[dict[str, Any]]:
@@ -327,7 +328,7 @@ async def telegram_send_message(chat: str, message: str, owner_approved: bool = 
         raise PermissionError("Telegram message sending is disabled by server policy")
     if not owner_approved or not message.strip() or len(message)>4096:
         raise PermissionError("Approval and a message between 1 and 4096 characters are required")
-    result = await telegram_service.send_message(chat_identifier=chat,message=message)
+    result = await telegram_service.send_message(bot_username=chat,text=message)
     _audit("telegram.message.sent",chat=chat[:128],message_length=len(message))
     return {"sent":True,"result":result}
 
