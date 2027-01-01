@@ -645,6 +645,7 @@ async def _oauth_metadata(request: Request) -> Response:
         "token_endpoint": PUBLIC_BASE_URL + "/token",
         "registration_endpoint": PUBLIC_BASE_URL + "/register",
         "revocation_endpoint": PUBLIC_BASE_URL + "/revoke",
+        "revocation_endpoint_auth_methods_supported": ["none", "client_secret_post", "client_secret_basic"],
         "scopes_supported": ["telegram", "offline_access"],
         "response_types_supported": ["code"],
         "grant_types_supported": ["authorization_code", "refresh_token"],
