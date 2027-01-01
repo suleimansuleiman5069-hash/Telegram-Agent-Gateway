@@ -1118,13 +1118,18 @@ async def miniapp_approval_page(request: Request) -> Response:
         return HTMLResponse("This approval request is invalid, expired or already used.", status_code=410)
     if not owner_browser_sid or not secrets.compare_digest(request.cookies.get(AUTH_COOKIE, ""), owner_browser_sid):
         return HTMLResponse("Open this approval link in the same browser session used to sign in to Telegram.", status_code=403)
-    element = action["element"]
-    summary = html.escape(str(element.get("text") or element.get("aria_label") or element.get("name") or "unnamed control")[:180])
     purpose = html.escape(action["purpose"])
     kind = html.escape(action["kind"])
-    extra = ""
-    if action["kind"] == "fill":
-        extra = "<p><strong>Value:</strong> " + html.escape(str(action.get("value", ""))[:1000]) + "</p>"
+    if action["kind"] == "telegram":
+        summary = html.escape(action["action_name"])
+        details = html.escape(json.dumps(action["arguments"], ensure_ascii=False, indent=2)[:6000])
+        extra = "<pre style='white-space:pre-wrap;overflow-wrap:anywhere;background:#101010;padding:12px;border-radius:8px'>" + details + "</pre>"
+    else:
+        element = action["element"]
+        summary = html.escape(str(element.get("text") or element.get("aria_label") or element.get("name") or "unnamed control")[:180])
+        extra = ""
+        if action["kind"] == "fill":
+            extra = "<p><strong>Value:</strong> " + html.escape(str(action.get("value", ""))[:1000]) + "</p>"
     page = f"""<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><title>Approve Mini App action</title><style>body{{font:16px system-ui;background:#090909;color:#f5f5f5;max-width:560px;margin:8vh auto;padding:20px}}main{{background:#171717;border:1px solid #555;border-radius:16px;padding:24px}}p{{line-height:1.5;color:#ddd}}button{{padding:14px 18px;border:0;border-radius:9px;margin:8px 8px 0 0;font-weight:700}}.yes{{background:#d69a43;color:#111}}.no{{background:#444;color:white}}</style></head><body><main><h1>Approve Telegram Mini App action?</h1><p><strong>Action:</strong> {kind}</p><p><strong>Purpose:</strong> {purpose}</p><p><strong>Control:</strong> {summary}</p>{extra}<p>Only approve if you initiated this action and recognize the Mini App and the exact operation. Financial, wallet, credential and high-impact controls are blocked.</p><form method="post" action="/miniapp/approve"><input type="hidden" name="token" value="{html.escape(token, quote=True)}"><button class="yes" name="decision" value="approve">Approve this action</button><button class="no" name="decision" value="cancel">Cancel</button></form></main></body></html>"""
     return HTMLResponse(page, headers={"Cache-Control":"no-store", "Pragma":"no-cache", "X-Frame-Options":"DENY", "X-Content-Type-Options":"nosniff", "Referrer-Policy":"no-referrer"})
 
@@ -1151,6 +1156,17 @@ async def miniapp_approval_submit(request: Request) -> Response:
         return HTMLResponse("<h1>Action cancelled</h1><p>No Mini App action was executed.</p>", headers={"Cache-Control":"no-store"})
     if decision != "approve":
         return JSONResponse({"error":"Unknown decision"}, status_code=400)
+    if action["kind"] == "telegram":
+        method = getattr(telegram_service, action["method"], None)
+        if method is None or action["method"] not in {item[0] for item in TELEGRAM_APPROVED_ACTIONS.values()}:
+            action["status"] = "rejected"
+            return JSONResponse({"error":"Telegram action is not permitted"}, status_code=403)
+        result = await method(**action["arguments"])
+        action["result"] = result
+        action["status"] = "approved_and_executed"
+        action["executed_at"] = time.time()
+        _audit("telegram.action_approved", action=action["action_name"], purpose=action["purpose"][:160])
+        return HTMLResponse("<h1>Approved</h1><p>The requested Telegram action was executed. Return to Grok to inspect the result.</p>", headers={"Cache-Control":"no-store"})
     if browser_page is None or action["snapshot_id"] != last_snapshot_id:
         action["status"] = "stale"
         return HTMLResponse("<h1>Action not executed</h1><p>The Mini App changed. Return to Grok and request a fresh snapshot.</p>", status_code=409, headers={"Cache-Control":"no-store"})
