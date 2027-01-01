@@ -34,3 +34,15 @@
 [submodule "vendor/tma-devkit"]
 	path = vendor/tma-devkit
 	url = https://github.com/Deus-org/tma-devkit.git
+[submodule "vendor/chigwell-telegram-mcp"]
+	path = vendor/chigwell-telegram-mcp
+	url = https://github.com/chigwell/telegram-mcp.git
+[submodule "vendor/tlgr"]
+	path = vendor/tlgr
+	url = https://github.com/tlgrcli/tlgr.git
+[submodule "vendor/tma-js"]
+	path = vendor/tma-js
+	url = https://github.com/Telegram-Mini-Apps/tma.js.git
+[submodule "vendor/telegram-official-miniapp-sdk"]
+	path = vendor/telegram-official-miniapp-sdk
+	url = https://github.com/TelegramMessenger/TGMiniAppsJsSDK.git
