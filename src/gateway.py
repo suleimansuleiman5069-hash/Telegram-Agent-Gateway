@@ -34,6 +34,7 @@ from pydantic import AnyHttpUrl
 from mcp.server.auth.settings import AuthSettings, ClientRegistrationOptions, RevocationOptions
 from mcp.server.auth.middleware.auth_context import get_access_token
 from oauth_provider import TelegramOAuthProvider
+from origin_security import is_same_origin
 
 load_dotenv()
 ROOT = Path(__file__).resolve().parents[1]
@@ -278,8 +279,7 @@ def _sid(request: Request) -> str | None:
     return request.cookies.get(AUTH_COOKIE)
 
 def _origin_ok(request: Request) -> bool:
-    origin = request.headers.get("origin")
-    return bool(origin) and urlparse(origin).netloc == urlparse(PUBLIC_BASE_URL).netloc
+    return is_same_origin(request.headers.get("origin"), PUBLIC_BASE_URL)
 
 async def _require_client():
     auth_info = get_access_token()
