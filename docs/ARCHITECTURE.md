@@ -18,6 +18,7 @@ The gateway implements OAuth Authorization Code with PKCE S256 using the MCP Pyt
 - Tokens are bound to the Telegram account that completed the first-party login and to the expected MCP resource audience.
 - The login page displays the registered client name and requested scope before accepting Telegram credentials.
 - Telegram phone, OTP and 2FA values are accepted only by the gateway's HTTPS page and are never returned to the MCP client.
+- A separate Telethon QR-login flow is available as a fallback when Telegram selects in-app code delivery. It uses Telegram's QR token protocol; the owner scans it from an already signed-in Telegram app, and any 2FA password is entered only on the gateway page.
 
 The gateway remains single-account and single-process. Do not scale replicas against the same Telegram session or SQLite volume.
 
