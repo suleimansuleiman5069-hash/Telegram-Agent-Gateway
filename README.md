@@ -35,7 +35,7 @@
 
 ## Telegram account actions
 
-Use `telegram_request_action` for allowlisted account operations such as sending/editing a message, forwarding, reactions, polls, drafts, scheduling, joining/leaving chats, pinning, chat settings, invite links, and contact/blocklist changes. Every action returns a one-time approval link. Open it in the same browser used for Telegram sign-in, review the exact target and arguments, then approve or cancel. Check the result with `telegram_action_status`.
+Call `telegram_list_supported_actions` to discover the exact action names and argument schema. Use `telegram_request_action` for allowlisted account operations such as sending/editing a message, forwarding, reactions, polls, drafts, scheduling, joining/leaving chats, pinning, chat settings, invite links, and contact/blocklist changes. Every action returns a one-time approval link. Open it in the same browser used for Telegram sign-in, review the exact target and arguments, then approve or cancel. Check the result with `telegram_action_status`.
 
 Bulk messaging, arbitrary Python execution, deleting chat history/chats, payments, wallet operations, trading and withdrawals are not exposed. The agent cannot approve its own request.
 
