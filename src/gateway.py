@@ -592,6 +592,108 @@ async def miniapp_fill(element_index: int, snapshot_id: str, value: str, purpose
     _audit("miniapp.fill",bot=(active_app or {}).get("bot"),purpose=purpose[:160],element_index=element_index,tag=element["tag"])
     return {"filled":True,"submitted":False,"purpose":purpose,"next_step":"Review the form and take a fresh snapshot; no submit action was performed"}
 
+
+@mcp.tool()
+async def telegram_get_bot_info(bot_username: str) -> dict[str, Any]:
+    """Read a bot profile, description and available command metadata."""
+    await _require_client()
+    return await telegram_service.get_bot_info(bot_username=bot_username)
+
+@mcp.tool()
+async def telegram_get_message_context(bot_username: str, message_id: int, limit_before: int = 5, limit_after: int = 5) -> dict[str, Any]:
+    """Read nearby messages around a selected message."""
+    await _require_client()
+    return await telegram_service.get_message_context(
+        bot_username=bot_username, message_id=message_id,
+        limit_before=limit_before, limit_after=limit_after,
+    )
+
+@mcp.tool()
+async def telegram_get_pinned_messages(bot_username: str, limit: int = 10) -> list[dict[str, Any]]:
+    """Read pinned messages from a selected chat."""
+    if not 1 <= limit <= 100:
+        raise ValueError("limit must be 1..100")
+    await _require_client()
+    return await telegram_service.get_pinned_messages(bot_username=bot_username, limit=limit)
+
+@mcp.tool()
+async def telegram_get_scheduled_messages(bot_username: str) -> list[dict[str, Any]]:
+    """Read scheduled messages in a selected chat without changing them."""
+    await _require_client()
+    return await telegram_service.get_scheduled_messages(bot_username=bot_username)
+
+@mcp.tool()
+async def telegram_get_chat_members(bot_username: str, limit: int = 50) -> list[dict[str, Any]]:
+    """Read a bounded list of members in a selected group or channel."""
+    if not 1 <= limit <= 100:
+        raise ValueError("limit must be 1..100")
+    await _require_client()
+    return await telegram_service.get_chat_members(bot_username=bot_username, limit=limit)
+
+@mcp.tool()
+async def telegram_get_contacts(query: str | None = None, limit: int = 50) -> list[dict[str, Any]]:
+    """Read the account's Telegram contacts, optionally filtered by query."""
+    if not 1 <= limit <= 100:
+        raise ValueError("limit must be 1..100")
+    await _require_client()
+    return await telegram_service.get_contacts(query=query, limit=limit)
+
+@mcp.tool()
+async def telegram_resolve_peer(peer: str) -> dict[str, Any]:
+    """Resolve a Telegram username or ID to peer metadata."""
+    if not peer.strip() or len(peer) > 256:
+        raise ValueError("peer must contain 1..256 characters")
+    await _require_client()
+    return await telegram_service.resolve_peer(peer=peer)
+
+@mcp.tool()
+async def telegram_get_saved_messages(limit: int = 10) -> list[dict[str, Any]]:
+    """Read recent messages saved in the account's Saved Messages."""
+    if not 1 <= limit <= 100:
+        raise ValueError("limit must be 1..100")
+    await _require_client()
+    return await telegram_service.get_saved_messages(limit=limit)
+
+@mcp.tool()
+async def telegram_search_media(bot_username: str, media_type: str = "photo", query: str = "", limit: int = 20) -> list[dict[str, Any]]:
+    """Search media in a selected chat without downloading or modifying it."""
+    if not 1 <= limit <= 100:
+        raise ValueError("limit must be 1..100")
+    if len(query) > 200:
+        raise ValueError("query must be at most 200 characters")
+    await _require_client()
+    return await telegram_service.search_media(
+        bot_username=bot_username, media_type=media_type, query=query, limit=limit,
+    )
+
+@mcp.tool()
+async def telegram_get_user_profile(user_identifier: str) -> dict[str, Any]:
+    """Read a Telegram user's public profile and available metadata."""
+    await _require_client()
+    return await telegram_service.get_user_profile(user_identifier=user_identifier)
+
+@mcp.tool()
+async def telegram_get_participant_permissions(chat_identifier: str, user_identifier: str) -> dict[str, Any]:
+    """Read a participant's permissions in a selected group or channel."""
+    await _require_client()
+    return await telegram_service.get_participant_permissions(
+        chat_identifier=chat_identifier, user_identifier=user_identifier,
+    )
+
+@mcp.tool()
+async def telegram_get_blocked_peers(limit: int = 50) -> list[dict[str, Any]]:
+    """Read the account's blocked users and peers."""
+    if not 1 <= limit <= 100:
+        raise ValueError("limit must be 1..100")
+    await _require_client()
+    return await telegram_service.get_blocked_peers(limit=limit)
+
+@mcp.tool()
+async def telegram_get_dialog_filters() -> list[dict[str, Any]]:
+    """Read Telegram chat folders and dialog filters."""
+    await _require_client()
+    return await telegram_service.get_dialog_filters()
+
 @mcp.tool()
 async def telegram_send_message(chat: str, message: str, owner_approved: bool = False) -> dict[str, Any]:
     """Send a single Telegram message. Server switch and owner approval required. No bulk messaging."""
