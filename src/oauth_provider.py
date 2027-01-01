@@ -164,7 +164,7 @@ class TelegramOAuthProvider(
             "redirect_uri_provided_explicitly": params.redirect_uri_provided_explicitly,
             "code_challenge": params.code_challenge,
             "scopes": params.scopes or ["telegram"],
-            "resource": params.resource,
+            "resource": expected_resource,
         }
         with self._connect() as db:
             db.execute(
