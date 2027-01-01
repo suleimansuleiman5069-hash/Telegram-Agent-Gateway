@@ -141,6 +141,7 @@ class TelegramOAuthProvider(
         state = secrets.token_urlsafe(32)
         payload = {
             "client_id": client.client_id,
+            "client_name": client.client_name or "Registered MCP client",
             "client_state": params.state,
             "redirect_uri": str(params.redirect_uri),
             "redirect_uri_provided_explicitly": params.redirect_uri_provided_explicitly,
@@ -162,6 +163,14 @@ class TelegramOAuthProvider(
                 (_digest(state), time.time()),
             ).fetchone()
         return row is not None
+
+    async def state_context(self, state: str) -> dict[str, Any] | None:
+        with self._connect() as db:
+            row = db.execute(
+                "SELECT payload FROM oauth_states WHERE state_hash=? AND expires_at>?",
+                (_digest(state), time.time()),
+            ).fetchone()
+        return json.loads(row["payload"]) if row else None
 
     async def complete_telegram_login(self, state: str, telegram_user_id: str) -> str:
         with self._connect() as db:
