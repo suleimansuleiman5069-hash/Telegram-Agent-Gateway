@@ -989,6 +989,7 @@ async def miniapp_approval_page(request: Request) -> Response:
 
 
 async def miniapp_approval_submit(request: Request) -> Response:
+    global last_snapshot_id
     if not _origin_ok(request):
         return JSONResponse({"error":"Invalid origin"}, status_code=403)
     if not owner_browser_sid or not secrets.compare_digest(request.cookies.get(AUTH_COOKIE, ""), owner_browser_sid):
@@ -1031,7 +1032,6 @@ async def miniapp_approval_submit(request: Request) -> Response:
         return JSONResponse({"error":"Unsupported action"}, status_code=400)
     action["status"] = "approved_and_executed"
     action["executed_at"] = time.time()
-    global last_snapshot_id
     last_snapshot_id = None
     _audit("miniapp.action_approved", action=action["kind"], purpose=action["purpose"][:160], element_index=index)
     return HTMLResponse("<h1>Approved</h1><p>The requested Mini App action was executed. Return to Grok to inspect the result.</p>", headers={"Cache-Control":"no-store"})
@@ -1105,7 +1105,7 @@ class SecretPathASGI:
     async def __call__(self,scope:dict[str,Any],receive:Any,send:Any)->None:
         if scope["type"]=="http":
             path=scope.get("path","")
-            if path=="/health" or path=="/mcp" or path in {"/auth","/auth/start","/auth/resend","/auth/code","/auth/password","/authorize","/token","/register","/revoke","/.well-known/oauth-authorization-server"} or path.startswith("/.well-known/oauth-protected-resource"):
+            if path=="/health" or path=="/mcp" or path in {"/auth","/auth/start","/auth/resend","/auth/code","/auth/password","/miniapp/approve","/authorize","/token","/register","/revoke","/.well-known/oauth-authorization-server"} or path.startswith("/.well-known/oauth-protected-resource"):
                 await self.inner(scope,receive,send)
                 return
             if not path.startswith(self.prefix+"/"):
