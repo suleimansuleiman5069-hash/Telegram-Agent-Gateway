@@ -16,7 +16,6 @@ from cryptography.fernet import Fernet, InvalidToken
 from dotenv import load_dotenv
 from mcp.server.fastmcp import FastMCP
 from playwright.async_api import async_playwright
-from starlette.middleware.cors import CORSMiddleware
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, JSONResponse, Response
 
@@ -30,6 +29,7 @@ from telethon import TelegramClient
 from telethon.errors import SessionPasswordNeededError
 from telethon.sessions import StringSession
 from telegram_service import telegram_service
+from policy import SNAPSHOT_TTL_SECONDS, snapshot_is_valid
 
 MCP_PATH_SECRET = os.environ.get("MCP_PATH_SECRET", "")
 PUBLIC_BASE_URL = os.environ.get("MCP_PUBLIC_BASE_URL", "").rstrip("/")
@@ -96,6 +96,7 @@ pending_lock = asyncio.Lock()
 browser_runtime = browser = browser_context = browser_page = None
 active_app: dict[str, Any] | None = None
 last_snapshot_id: str | None = None
+last_snapshot_created_at: float | None = None
 last_elements: list[dict[str, Any]] = []
 
 AUTH_HTML = """<!doctype html><html lang="en"><head><meta charset="utf-8">
@@ -265,7 +266,7 @@ async def telegram_get_chat_history(chat: str, limit: int = 30) -> list[dict[str
 @mcp.tool()
 async def telegram_open_mini_app(bot: str, message_id: int | None = None, button_text: str | None = None, button_index: int | None = None, start_param: str | None = None) -> dict[str, Any]:
     """Open the real authenticated Telegram Mini App WebView in an isolated browser. Does not click, submit or purchase."""
-    global browser_runtime,browser,browser_context,browser_page,active_app,last_snapshot_id,last_elements
+    global browser_runtime,browser,browser_context,browser_page,active_app,last_snapshot_id,last_snapshot_created_at,last_elements
     result = await telegram_service.get_web_app_url(bot_username=bot,message_id=message_id,button_text=button_text,button_index=button_index,start_param=start_param)
     url = result.get("web_app_url","")
     if not url.startswith("https://"):
@@ -279,6 +280,7 @@ async def telegram_open_mini_app(bot: str, message_id: int | None = None, button
     await browser_page.wait_for_timeout(1200)
     active_app = {"bot":bot,"app_type":result.get("app_type"),"title":await browser_page.title(),"url":url}
     last_snapshot_id = None
+    last_snapshot_created_at = None
     last_elements = []
     _audit("miniapp.opened",bot=bot,app_type=result.get("app_type"))
     return {"opened":True,"bot":bot,"app_type":result.get("app_type"),"title":active_app["title"],"url_host":urlparse(url).hostname,"viewport":"mobile 390x844","note":"Real signed WebView URL opened with mobile emulation. Native Telegram bridge behavior may vary; no fake initData is injected."}
@@ -286,7 +288,7 @@ async def telegram_open_mini_app(bot: str, message_id: int | None = None, button
 @mcp.tool()
 async def miniapp_snapshot() -> dict[str, Any]:
     """Read visible text and enumerate interactive elements. Returns a short-lived snapshot_id required for actions."""
-    global last_snapshot_id,last_elements
+    global last_snapshot_id,last_snapshot_created_at,last_elements
     if browser_page is None:
         raise RuntimeError("No Mini App is open")
     text = await browser_page.locator("body").inner_text(timeout=10000)
@@ -303,20 +305,23 @@ async def miniapp_snapshot() -> dict[str, Any]:
     )
     payload = json.dumps({"url":browser_page.url,"text":text,"elements":last_elements},sort_keys=True)
     last_snapshot_id = hashlib.sha256(payload.encode("utf-8")).hexdigest()[:24]
-    return {"snapshot_id":last_snapshot_id,"title":await browser_page.title(),
+    last_snapshot_created_at = time.monotonic()
+    return {"snapshot_id":last_snapshot_id,"expires_in_seconds":SNAPSHOT_TTL_SECONDS,"title":await browser_page.title(),
             "url_host":urlparse(browser_page.url).hostname,"visible_text":text[:16000],
             "elements":last_elements}
 
 @mcp.tool()
 async def miniapp_click(element_index: int, snapshot_id: str, purpose: str, owner_approved: bool = False) -> dict[str, Any]:
     """Click one element from the latest snapshot. Requires server flag and explicit owner approval; financial/irreversible actions are prohibited."""
-    global last_snapshot_id
+    global last_snapshot_id,last_snapshot_created_at
     if os.environ.get("MINIAPP_ACTIONS_ENABLED","false").lower()!="true":
         raise PermissionError("Mini App actions are disabled by server policy")
     if not owner_approved or not purpose.strip():
         raise PermissionError("Explicit owner approval and a specific purpose are required")
-    if browser_page is None or snapshot_id != last_snapshot_id:
-        raise RuntimeError("Snapshot is stale; call miniapp_snapshot again")
+    if not snapshot_is_valid(last_snapshot_id,snapshot_id,last_snapshot_created_at,time.monotonic()):
+        last_snapshot_id = None
+        last_snapshot_created_at = None
+        raise RuntimeError("Snapshot is missing, stale or expired; call miniapp_snapshot again")
     if not 0 <= element_index < len(last_elements):
         raise ValueError("Unknown element index")
     element = last_elements[element_index]
@@ -329,13 +334,14 @@ async def miniapp_click(element_index: int, snapshot_id: str, purpose: str, owne
     await locator.click(timeout=10000)
     await browser_page.wait_for_timeout(500)
     last_snapshot_id = None
+    last_snapshot_created_at = None
     _audit("miniapp.click",bot=(active_app or {}).get("bot"),purpose=purpose[:160],element_index=element_index,tag=element["tag"],text=element["text"][:100])
     return {"clicked":True,"purpose":purpose,"element":element,"url_host":urlparse(browser_page.url).hostname,"next_step":"Call miniapp_snapshot to inspect the updated page"}
 
 @mcp.tool()
 async def miniapp_fill(element_index: int, snapshot_id: str, value: str, purpose: str, owner_approved: bool = False) -> dict[str, Any]:
     """Fill one input from the latest snapshot without submitting. Requires server flag and explicit owner approval."""
-    global last_snapshot_id
+    global last_snapshot_id,last_snapshot_created_at
     if os.environ.get("MINIAPP_ACTIONS_ENABLED","false").lower()!="true":
         raise PermissionError("Mini App actions are disabled by server policy")
     if not owner_approved or not purpose.strip():
@@ -356,6 +362,7 @@ async def miniapp_fill(element_index: int, snapshot_id: str, value: str, purpose
     else:
         await locator.fill(value,timeout=10000)
     last_snapshot_id = None
+    last_snapshot_created_at = None
     _audit("miniapp.fill",bot=(active_app or {}).get("bot"),purpose=purpose[:160],element_index=element_index,tag=element["tag"])
     return {"filled":True,"submitted":False,"purpose":purpose,"next_step":"Review the form and take a fresh snapshot; no submit action was performed"}
 
@@ -373,13 +380,14 @@ async def telegram_send_message(chat: str, message: str, owner_approved: bool = 
 @mcp.tool()
 async def miniapp_close() -> dict[str, bool]:
     """Close the current Mini App browser and discard its in-memory WebView URL."""
-    global browser_runtime,browser,browser_context,browser_page,active_app,last_snapshot_id,last_elements
+    global browser_runtime,browser,browser_context,browser_page,active_app,last_snapshot_id,last_snapshot_created_at,last_elements
     if browser is not None:
         await browser.close()
     if browser_runtime is not None:
         await browser_runtime.stop()
     browser_runtime = browser = browser_context = browser_page = active_app = None
     last_snapshot_id = None
+    last_snapshot_created_at = None
     last_elements = []
     _audit("miniapp.closed")
     return {"closed":True}
@@ -401,7 +409,6 @@ app.add_route("/auth/start",auth_start,methods=["POST"])
 app.add_route("/auth/code",auth_code,methods=["POST"])
 app.add_route("/auth/password",auth_password,methods=["POST"])
 app.add_route("/health",_health,methods=["GET"])
-app.add_middleware(CORSMiddleware,allow_origins=["*"],allow_methods=["GET","POST","OPTIONS"],allow_headers=["*"])
 
 class SecretPathASGI:
     def __init__(self,inner:Any):
