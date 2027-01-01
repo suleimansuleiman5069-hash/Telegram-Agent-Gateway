@@ -6,7 +6,7 @@
 
 - **Unified Gateway:** FastMCP Streamable HTTP عند `/mcp`.
 - **OAuth 2.1:** Authorization Code + PKCE (S256)، Dynamic Client Registration، Bearer tokens، refresh rotation وrevocation.
-- **Telegram MTProto:** صفحة تسجيل آمنة للهاتف وOTP و2FA؛ لا تُرسل بيانات الدخول إلى Grok.
+- **Telegram MTProto:** صفحة تسجيل آمنة للهاتف وOTP و2FA، مع QR login fallback؛ لا تُرسل بيانات الدخول إلى Grok.
 - **Browser MCP:** أدوات Microsoft Playwright تُدمج داخلياً في Gateway وتظهر بأسماء `web_*`؛ لا تحتاج اتصال MCP ثانياً.
 - **Account tools:** ملفات الحساب، الحوارات، الرسائل، جهات الاتصال، ملفات الوسائط، سجل الإدارة، الانتظار والتصدير.
 - **Mini Apps:** فتح WebView حقيقي، التقاط snapshot للعناصر، وطلب تنفيذ click/fill بموافقة مالك الحساب من متصفح تسجيل الدخول.
@@ -19,7 +19,7 @@
 
 `https://telegram-mcp-edge-production.up.railway.app/mcp`
 
-اضغط Connect لإكمال OAuth في المتصفح. بعد موافقة تسجيل الدخول، أدخل رقم الهاتف ورمز Telegram وكلمة مرور 2FA إن طُلبت في صفحة البوابة فقط. لا تلصق هذه البيانات في Grok أو أي محادثة.
+اضغط Connect لإكمال OAuth في المتصفح. بعد موافقة تسجيل الدخول، استخدم الهاتف والرمز أو خيار QR login. أدخل كلمة مرور 2FA إن طُلبت في صفحة البوابة فقط. لا تلصق هذه البيانات في Grok أو أي محادثة.
 
 المسار القديم المحمي بـ`MCP_PATH_SECRET` يبقى للتوافق المؤقت، لكنه ليس المسار الموصى به للاتصال الجديد.
 
