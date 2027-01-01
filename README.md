@@ -49,7 +49,7 @@ Bulk messaging, arbitrary Python execution, deleting chat history/chats, payment
 ## Security defaults
 
 - `TELEGRAM_WRITE_ENABLED=false`
-- `MINIAPP_ACTIONS_ENABLED=false` disables Mini App click/fill globally; when enabled, allowlisted non-financial actions execute without per-action approval.
+- Allowlisted non-financial Mini App click/fill actions require no per-action approval or separate feature flag; OAuth, snapshot validation, and sensitive-action filters remain enforced.
 - No payment, purchase, transfer, trading, withdrawal or arbitrary wallet-secret tools.
 - No Telegram OTP, 2FA password, session string or encryption key in chat or GitHub.
 - The gateway does not expose Fire162's arbitrary Python execution tool.
