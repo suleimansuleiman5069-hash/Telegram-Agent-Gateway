@@ -9,7 +9,7 @@
 - **Telegram MTProto:** صفحة تسجيل آمنة للهاتف وOTP و2FA، مع QR login fallback؛ لا تُرسل بيانات الدخول إلى Grok.
 - **Browser MCP:** أدوات Microsoft Playwright تُدمج داخلياً في Gateway وتظهر بأسماء `web_*`؛ لا تحتاج اتصال MCP ثانياً.
 - **Account tools:** ملفات الحساب، الحوارات، الرسائل، جهات الاتصال، ملفات الوسائط، سجل الإدارة، الانتظار والتصدير.
-- **Mini Apps:** فتح WebView حقيقي، التقاط snapshot للعناصر، وطلب تنفيذ click/fill بموافقة مالك الحساب من متصفح تسجيل الدخول.
+- **Mini Apps:** فتح WebView حقيقي والتقاط snapshot؛ تنفذ عمليات click/fill المسموح بها مباشرة بعد OAuth والتحقق من سياسة الخادم، دون موافقة منفصلة لكل إجراء.
 - **Persistence:** جلسة Telegram مشفرة، OAuth client metadata مشفرة، وAccess/Refresh tokens محفوظة كـSHA-256 hashes داخل SQLite.
 - **Caddy:** مدخل HTTPS واحد يوجّه الطلبات إلى Gateway؛ لا يُنشر منفذ Playwright على الإنترنت.
 
@@ -31,11 +31,11 @@
 4. افتح رابط الموافقة في نفس المتصفح الذي أكمل تسجيل دخول Telegram، وراجع الإجراء ثم وافق أو ألغِ.
 5. استخدم `miniapp_action_status` لمعرفة النتيجة.
 
-لا يستطيع MCP agent الموافقة على الإجراء نيابة عن المالك. تُحظر حقول كلمات المرور ورموز التحقق وبيانات البطاقات والمحافظ، كما تُحظر عناصر Mini App التي تُصنّف كمالية أو عالية التأثير. Chromium المستقل لا يحاكي كل خصائص Telegram WebApp native bridge؛ اختبر كل تطبيق على حدة.
+لا توجد خطوة موافقة منفصلة لكل click/fill. تُحظر حقول كلمات المرور ورموز التحقق وبيانات البطاقات والمحافظ، كما تُحظر عناصر Mini App التي تُصنّف كمالية أو عالية التأثير. Chromium المستقل لا يحاكي كل خصائص Telegram WebApp native bridge؛ اختبر كل تطبيق على حدة.
 
 ## Telegram account actions
 
-Call `telegram_list_supported_actions` to discover the exact action names and argument schema. Use `telegram_request_action` for allowlisted account operations such as sending/editing a message, forwarding, reactions, polls, drafts, scheduling, joining/leaving chats, pinning, chat settings, invite links, and contact/blocklist changes. Every action returns a one-time approval link. Open it in the same browser used for Telegram sign-in, review the exact target and arguments, then approve or cancel. Check the result with `telegram_action_status`.
+Call `telegram_list_supported_actions` to discover exact action names and argument schemas. Use `telegram_request_action` for validated, allowlisted non-financial account operations such as sending/editing messages, forwarding, reactions, polls, drafts, scheduling, joining/leaving chats, pinning, chat settings, invite links, and contact/blocklist changes. These operations execute immediately under the connected Telegram OAuth session and are recorded in the audit log; no separate per-action approval link is required. Financial and wallet operations are not exposed. Mini App click/fill actions execute directly after OAuth and server-side policy validation; sensitive/high-impact controls remain blocked.
 
 Bulk messaging, arbitrary Python execution, deleting chat history/chats, payments, wallet operations, trading and withdrawals are not exposed. The agent cannot approve its own request.
 
@@ -44,12 +44,12 @@ Bulk messaging, arbitrary Python execution, deleting chat history/chats, payment
 - **Deployed:** commit `d72fcc0` merged to `main`; Railway Gateway and Browser services report `SUCCESS`.
 - **Runtime verified:** Gateway startup logs confirm 25 Browser MCP tools registered through the private bridge.
 - **CI verified:** compilation, unit tests, gateway import, upstream adapter wiring, Docker Compose validation, and production image build passed for the preceding deployment.
-- **Not yet verified end-to-end:** Grok OAuth callback, real Telegram OTP/2FA completion, authenticated MCP tool calls, owner approval round-trip, and app-specific Mini App compatibility.
+- **Not yet verified end-to-end:** Grok OAuth callback, real Telegram OTP/2FA completion, authenticated MCP tool calls, and app-specific Mini App compatibility.
 
 ## Security defaults
 
 - `TELEGRAM_WRITE_ENABLED=false`
-- `MINIAPP_ACTIONS_ENABLED=false` for legacy direct execution; new Mini App actions require a separate owner-browser approval.
+- Allowlisted non-financial Mini App click/fill actions require no per-action approval or separate feature flag; OAuth, snapshot validation, and sensitive-action filters remain enforced.
 - No payment, purchase, transfer, trading, withdrawal or arbitrary wallet-secret tools.
 - No Telegram OTP, 2FA password, session string or encryption key in chat or GitHub.
 - The gateway does not expose Fire162's arbitrary Python execution tool.

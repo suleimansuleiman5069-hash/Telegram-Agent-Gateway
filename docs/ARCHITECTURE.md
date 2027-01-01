@@ -24,7 +24,7 @@ The gateway remains single-account and single-process. Do not scale replicas aga
 
 ## Telegram engine and account surface
 
-Fire162/telegram-mcp is the primary Telethon engine. The gateway exposes reviewed methods for account profile, dialogs, messages, contacts, saved messages, media, user/chat profiles, permissions, pinned/scheduled messages, admin logs, chat exports, and bot discovery. Allowlisted state-changing Telegram operations are routed through a one-time owner-browser approval flow. The gateway deliberately does not expose arbitrary Python execution, bulk messaging, chat-history deletion, chat deletion, wallet or financial operations.
+Fire162/telegram-mcp is the primary Telethon engine. The gateway exposes reviewed methods for account profile, dialogs, messages, contacts, saved messages, media, user/chat profiles, permissions, pinned/scheduled messages, admin logs, chat exports, and bot discovery. Allowlisted non-financial state-changing Telegram operations execute directly under the authenticated MCP OAuth session after input validation and are audit-logged. The gateway deliberately does not expose arbitrary Python execution, bulk messaging, chat-history deletion, chat deletion, wallet or financial operations.
 
 ## Browser and Mini Apps
 
@@ -32,7 +32,7 @@ The Browser MCP service is an internal upstream bridged into the unified FastMCP
 
 A standalone Chromium page is not automatically equivalent to the native Telegram WebApp parent-frame JavaScript Bridge. Mini App behavior must be validated per app; do not claim universal bridge compatibility.
 
-Mini App inspection is read-only by default. A click/fill request creates a short-lived, one-time approval capability. The approval page requires the owner browser session established during Telegram sign-in, validates the same-origin POST, rechecks the snapshot and element, and then executes only the exact approved action. The MCP agent cannot self-approve. Credential, payment, wallet, and high-impact controls are rejected before approval. This is an additional safety gate, not a guarantee that arbitrary Mini App semantics can be classified perfectly.
+Mini App inspection is read-only by default. Allowlisted click/fill operations execute directly after OAuth, current-snapshot validation, element visibility checks, and server-side policy checks. No separate per-action approval page or token is required. Credential, payment, wallet, and high-impact controls remain blocked. Text classification is defense-in-depth, not a guarantee that arbitrary Mini App semantics can be classified perfectly.
 
 ## Upstream integration
 

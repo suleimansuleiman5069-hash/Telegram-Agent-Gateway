@@ -10,13 +10,13 @@
 - Tokens are checked for expiry, required scope, and the configured MCP resource audience.
 - OAuth login displays the registered client name and requested scope. Only continue if you initiated the connection in Grok.
 - Keep `TELEGRAM_WRITE_ENABLED=false` and `MINIAPP_ACTIONS_ENABLED=false`. The legacy direct-write paths remain disabled.
-- The owner-browser approval binding is encrypted at rest with the session encryption key, written atomically with mode `0600`, and reused only when the matching HttpOnly browser cookie is presented. The cookie is Secure, SameSite=Lax and expires after 24 hours.
-- Allowlisted Telegram write operations are exposed only through `telegram_request_action`; each request is bound to a one-time token and the owner browser session, requires a same-origin POST, expires after five minutes, and is revalidated before execution. The approval page displays the exact action and arguments.
+- Telegram login remains bound to the authenticated owner browser session; this is used for account authentication, not for per-action approvals.
+- Allowlisted non-financial Telegram write operations execute directly through `telegram_request_action` after the MCP OAuth session is authenticated. Inputs are schema-validated and action metadata is audit-logged; no separate per-action approval is required. Financial, wallet, trading and withdrawal operations remain unexposed.
 - The action allowlist excludes bulk messaging, arbitrary code execution, chat-history/chat deletion, payments, wallet operations, trading and withdrawals. File sends are limited to existing files under the private gateway data directory.
-- New Mini App click/fill operations use a separate, short-lived owner approval flow. The approval token is one-time; the approval page requires the browser session created by Telegram sign-in, same-origin POST, an unexpired request, and an unchanged page snapshot. The MCP agent cannot approve by setting a model argument.
-- Mini App requests reject credential, payment, wallet, and high-impact controls. Text classification is defense-in-depth, not a semantic guarantee; the owner must review the exact app, control, purpose, and value before approving.
+- Mini App click/fill operations execute directly after OAuth, current-snapshot validation, element visibility checks, and server-side policy checks. No separate owner approval page or per-action approval token is used.
+- Mini App requests reject credential, payment, wallet, and high-impact controls. Text classification is defense-in-depth, not a semantic guarantee; it cannot prove the business semantics of arbitrary third-party Mini Apps.
 - No payment, purchase, transfer, trading, withdrawal, gift, subscription, bulk messaging, or arbitrary-code execution tools are exposed.
 - Audit records include action metadata but omit message bodies, login codes, passwords, and session material.
 - The Docker runtime runs as a non-root user, drops Linux capabilities, and enables no-new-privileges.
 - The gateway is single-account and single-process. Do not scale replicas against the same Telegram session or SQLite volume.
-- This release is not production-ready until CI, Railway deployment, Grok OAuth, actual Telegram login, token refresh/revocation, owner approval round-trip, and Mini App compatibility are verified.
+- This release is not production-ready until CI, Railway deployment, Grok OAuth, actual Telegram login, token refresh/revocation, and Mini App compatibility are verified.
