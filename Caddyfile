@@ -1,4 +1,11 @@
 {$DOMAIN} {
 	encode zstd gzip
-	reverse_proxy gateway:8000
+
+	handle_path /browser/s/{$MCP_PATH_SECRET}/* {
+		reverse_proxy playwright:8931
+	}
+
+	handle {
+		reverse_proxy gateway:8000
+	}
 }

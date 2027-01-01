@@ -1,53 +1,59 @@
 # Telegram Agent Gateway
 
-بوابة MCP موحّدة لوكلاء الذكاء الاصطناعي للوصول المصرّح به إلى حساب Telegram الشخصي وفتح Mini Apps والتفاعل معها عبر MTProto وPlaywright.
+بوابة MCP لوكلاء الذكاء الاصطناعي للوصول المصرّح به إلى حساب Telegram عبر MTProto، واستخدام Telegram Web وMini Apps عبر Playwright MCP الرسمي.
 
-## الحالة الحالية
+## Runtime architecture
 
-- **Committed:** بنية MCP Streamable HTTP، صفحة تسجيل دخول بالهاتف ورمز Telegram و2FA، تشفير جلسة Telegram عند التخزين، أدوات قراءة المحادثات والبحث، وطبقة فتح Mini Apps.
-- **Pinned:** اثنا عشر مستودعاً من GitHub ذات صلة مثبتة كـ Git Submodules على commits محددة؛ راجع [UPSTREAMS.md](UPSTREAMS.md).
-- **Not verified yet:** لم يكتمل تشغيل Docker أو CI أو تسجيل الدخول بحساب حقيقي أو اتصال Grok أو اختبار Mini Apps الفعلية.
-- **Hosting blocker:** لا يوجد مضيف عام متاح حالياً. يلزم Linux container/VM مع تخزين دائم وHTTPS واتصال MTProto صادر وChromium. Cloudflare Workers وحدها لا تستضيف Telethon وPlaywright كعمليات مستمرة.
+- **Telegram Gateway:** جلسة MTProto مستقلة ومشفرة، صفحة دخول الهاتف/OTP/2FA، وأدوات قراءة Telegram.
+- **Playwright MCP:** خدمة مستقلة مبنية من Microsoft upstream المثبت في `vendor/microsoft-playwright-mcp`. تشغّل Chromium headless بملف مستخدم دائم داخل Docker volume.
+- **Caddy:** مدخل HTTPS واحد يوجّه المسارات إلى الخدمتين. لا يُنشر منفذ Playwright على المضيف أو الإنترنت مباشرة.
+- **Grok:** يربط نقطتي MCP منفصلتين على النطاق نفسه؛ أدوات Telegram عبر المسار الأول وأدوات المتصفح عبر الثاني.
 
-## ربط Grok وتسجيل الدخول بالهاتف
+## حالة التحقق
 
-بعد نشر الخدمة على نطاق HTTPS:
+- **Committed:** Telegram Gateway، upstreams المثبتة، وخدمة Playwright MCP ضمن Docker Compose.
+- **CI:** يفحص ملفات upstream وتهيئة Compose ويبني صورة Gateway.
+- **Not yet verified:** تشغيل الحاويتين على مضيف فعلي، تسجيل دخول Telegram Web عبر QR، اتصال Grok بالنقطتين، واختبار Mini App حقيقية. نجاح CI لا يثبت هذه الخطوات.
 
-1. افتح https://grok.com/connectors ثم New Connector → Custom.
-2. أضف رابط MCP: `https://YOUR_DOMAIN/s/YOUR_64_CHAR_SECRET/mcp`.
-3. اطلب من Grok استدعاء `telegram_get_auth_url`.
-3. افتح رابط المصادقة الناتج على هاتفك.
-4. أدخل رقم هاتف Telegram، ثم رمز التحقق، ثم كلمة مرور 2FA إن طُلبت.
-5. ارجع إلى Grok واستدعِ `telegram_auth_status` للتحقق من الاتصال.
+## Grok MCP endpoints
 
-رمز التحقق وكلمة مرور 2FA يُدخلان في صفحة المصادقة فقط، ولا يُرسلان إلى Grok أو إلى محادثة. يلزم إنشاء Telegram API ID وAPI Hash من https://my.telegram.org/apps.
+بعد تشغيل الخدمة على HTTPS:
 
-## أدوات MCP الحالية
+1. Telegram account tools: `https://YOUR_DOMAIN/s/YOUR_64_CHAR_SECRET/mcp`
+2. Telegram Web browser tools: `https://YOUR_DOMAIN/browser/s/YOUR_64_CHAR_SECRET/mcp`
 
-- `telegram_get_auth_url` و`telegram_auth_status`
-- `telegram_list_dialogs` و`telegram_search_messages` و`telegram_get_chat_history`
-- `telegram_open_mini_app` لاستخراج WebView الموثق وفتحه داخلياً دون كشف رابط الجلسة الموقّع
-- `miniapp_snapshot` لاكتشاف عناصر الواجهة وإصدار Snapshot ID مؤقت، و`miniapp_click` و`miniapp_fill` لتنفيذ تفاعل مربوط باللقطة، و`miniapp_close` لإغلاقها
-- `telegram_send_message`
+أضف كل عنوان كـ Custom MCP connector مستقل في Grok. النقطتان تستخدمان السر عالي العشوائية نفسه من `MCP_PATH_SECRET`، ولا يلزم سر إضافي. لا تشارك الرابط أو السر.
 
-عمليات الكتابة وMini App actions معطلة افتراضياً بعلامات إعدادات الخادم. واجهة xAI Remote MCP لا تدعم حالياً require_approval؛ لذلك لا تعتبر owner_approved بديلاً عن موافقة بشرية موثوقة. لا تفعّل أدوات التغيير إلا أثناء إشرافك المباشر. لا توجد أدوات دفع أو شراء أو تحويل أو تداول أو سحب أو تنفيذ كود Python عشوائي.
+## First-time sign-in
 
-## البناء والتشغيل
+### Telegram Gateway / MTProto
+استدعِ `telegram_get_auth_url` وافتح صفحة الدخول على هاتفك. أدخل رقم الهاتف والرمز وكلمة مرور 2FA (إن طُلبت) داخل صفحة المصادقة فقط. تحقق عبر `telegram_auth_status`.
+
+### Telegram Web / Playwright
+استدعِ أداة المتصفح لفتح `https://web.telegram.org/k/`. عند ظهور QR، اعرض لقطة الشاشة وامسح الرمز من تطبيق Telegram على الهاتف عبر Settings → Devices → Link Desktop Device. لا ترسل OTP أو كلمات المرور في محادثة Grok. جلسة المتصفح تُحفظ في volume مستقل وتبقى منفصلة عن جلسة MTProto؛ يجب تسجيل الدخول في كل واحدة على حدة.
+
+## Mini Apps
+
+استخدم Telegram Web browser session لفتح Mini Apps التي تعتمد على Telegram Web parent-frame JavaScript Bridge. لا تعتبر فتح WebView URL موقّع في صفحة مستقلة مكافئاً لبيئة Telegram Web. لا تفعّل أي عملية تغيير أو إرسال إلا بعد مراجعة مقصدها وموافقة المالك.
+
+## Security defaults
+
+- `TELEGRAM_WRITE_ENABLED=false`
+- `MINIAPP_ACTIONS_ENABLED=false`
+- Playwright MCP داخلي على Docker network فقط؛ Caddy يمرر له المسار المحمي بالسر.
+- `--no-webmcp` يعطل أدوات WebMCP التجريبية التي قد يعلنها محتوى الصفحات.
+- لا تستخدم المتصفح لإدخال بيانات دفع أو مفاتيح محافظ أو رموز تحقق أو كلمات مرور.
+- لا توجد عمليات دفع أو شراء أو تحويل أو تداول أو سحب أو هدايا مسموحة.
+- لا ترفع `.env` أو بيانات المتصفح أو جلسات Telegram إلى GitHub.
+
+## Run
 
 ```bash
 git clone --recurse-submodules https://github.com/suleimansuleiman5069-hash/Telegram-Agent-Gateway.git
 cd Telegram-Agent-Gateway
 cp .env.example .env
-```
-
-أكمل متغيرات البيئة محلياً وفق [دليل النشر](docs/DEPLOYMENT.md)، ثم:
-
-```bash
+# Complete .env locally, then:
 docker compose up --build -d
 ```
 
-لا ترفع `.env` أو مفاتيح Telegram أو جلسات الحساب إلى GitHub. راجع [نموذج الأمان](docs/SECURITY.md).
-
-## التراخيص
-
-كل upstream يبقى مشروعاً مستقلاً تحت ترخيصه الأصلي. مستودعا DaymaNKinG990/tma-test-framework وnguyenvanduocit/telegram-mcp لم يعلنا ترخيصاً في commits التي فُحصت؛ لذلك يُحتفظ بهما كمرجعين Submodule فقط ولا يُنسخ أو يعاد توزيعهما. راجع UPSTREAMS.md.
+راجع [دليل النشر](docs/DEPLOYMENT.md) و[نموذج الأمان](docs/SECURITY.md).

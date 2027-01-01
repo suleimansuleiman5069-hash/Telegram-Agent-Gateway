@@ -20,11 +20,41 @@ services:
       interval: 30s
       timeout: 5s
       retries: 3
+
+  playwright:
+    build:
+      context: ./vendor/microsoft-playwright-mcp
+      dockerfile: Dockerfile
+      args:
+        NODE_VERSION: "26.15.1"
+    restart: unless-stopped
+    init: true
+    user: "1000:1000"
+    environment:
+      HOME: /home/node
+    command:
+      - --port
+      - "8931"
+      - --host
+      - 0.0.0.0
+      - --allowed-hosts
+      - ${DOMAIN}
+      - --user-data-dir
+      - /home/node/.cache/telegram-web-profile
+      - --no-webmcp
+    volumes:
+      - playwright_profile:/home/node
+    expose:
+      - "8931"
+    security_opt:
+      - no-new-privileges:true
+
   caddy:
     image: caddy:2
     restart: unless-stopped
     environment:
       DOMAIN: ${DOMAIN}
+      MCP_PATH_SECRET: ${MCP_PATH_SECRET}
     ports:
       - "80:80"
       - "443:443"
@@ -36,7 +66,11 @@ services:
     depends_on:
       gateway:
         condition: service_healthy
+      playwright:
+        condition: service_started
+
 volumes:
   telegram_gateway_data:
+  playwright_profile:
   caddy_data:
   caddy_config:
