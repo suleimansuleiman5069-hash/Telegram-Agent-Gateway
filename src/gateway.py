@@ -337,7 +337,7 @@ async def miniapp_click(element_index: int, snapshot_id: str, purpose: str, owne
     if not element["visible"] or element["disabled"]:
         raise ValueError("Element is hidden or disabled")
     risky = re.compile(r"\b(?:pay|payment|purchase|buy|checkout|deposit|withdraw|transfer|trade|trading|swap|stake|subscribe|subscription|invoice|billing|gift)\b|شراء|دفع|سحب|تحويل|تداول|اشتراك|هدية|فاتورة",re.IGNORECASE)
-    if risky.search((element.get("text") or "") + " " + (element.get("aria_label") or "")):
+    if risky.search((element.get("text") or "") + " " + (element.get("aria_label") or "") + " " + (element.get("href") or "")):
         raise PermissionError("Financial, purchase, transfer and gift actions are blocked by gateway policy")
     locator = browser_page.locator("button, a[href], input, textarea, select, [role=button]").nth(element_index)
     await locator.click(timeout=10000)
@@ -361,6 +361,9 @@ async def miniapp_fill(element_index: int, snapshot_id: str, value: str, purpose
     element = last_elements[element_index]
     if element["tag"] not in {"input","textarea","select"} or not element["visible"] or element["disabled"]:
         raise ValueError("Selected element is not an editable visible field")
+    field_hint = " ".join(str(element.get(k) or "") for k in ("name","placeholder","aria_label","type")).lower()
+    if re.search(r"card|cvv|cvc|iban|bank|payment|wallet|seed|private.?key|password|passcode|otp|verification.?code|رقم البطاقة|رمز التحقق|كلمة المرور|محفظة",field_hint,re.IGNORECASE):
+        raise PermissionError("Payment, wallet credential and authentication fields cannot be filled by this gateway")
     locator = browser_page.locator("button, a[href], input, textarea, select, [role=button]").nth(element_index)
     if element["tag"] == "select":
         await locator.select_option(value,timeout=10000)
