@@ -51,7 +51,15 @@ class TelegramOAuthProviderTests(unittest.IsolatedAsyncioTestCase):
 
             auth_code = await provider.load_authorization_code(client, code)
             self.assertIsNotNone(auth_code)
+            with provider._connect() as db:
+                code_payloads = [row["payload"] for row in db.execute("SELECT payload FROM oauth_codes")]
+            self.assertNotIn(code, str(code_payloads))
             tokens = await provider.exchange_authorization_code(client, auth_code)
+            with provider._connect() as db:
+                access_payloads = [row["payload"] for row in db.execute("SELECT payload FROM oauth_access_tokens")]
+                refresh_payloads = [row["payload"] for row in db.execute("SELECT payload FROM oauth_refresh_tokens")]
+            self.assertNotIn(tokens.access_token, str(access_payloads))
+            self.assertNotIn(tokens.refresh_token, str(refresh_payloads))
             access = await provider.load_access_token(tokens.access_token)
             self.assertEqual(access.telegram_user_id, "telegram-user-42")
             self.assertEqual(access.resource, "https://gateway.example/mcp")
