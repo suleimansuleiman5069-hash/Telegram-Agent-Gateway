@@ -39,6 +39,8 @@ jobs:
         env:
           DOMAIN: example.invalid
           MCP_PATH_SECRET: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-        run: docker compose config --quiet
+        run: |
+          cp .env.example .env
+          docker compose config --quiet
       - name: Build production container image
         run: docker build --tag telegram-agent-gateway:ci .
