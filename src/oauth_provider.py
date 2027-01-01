@@ -7,6 +7,7 @@ import secrets
 import sqlite3
 import time
 from pathlib import Path
+from contextlib import contextmanager
 from typing import Any
 from urllib.parse import urlencode
 
@@ -25,12 +26,21 @@ from mcp.server.auth.provider import (
 from mcp.shared.auth import OAuthClientInformationFull, OAuthToken
 
 
+class TelegramAccessToken(AccessToken):
+    telegram_user_id: str | None = None
+
+
+class TelegramRefreshToken(RefreshToken):
+    resource: str | None = None
+    telegram_user_id: str | None = None
+
+
 def _digest(value: str) -> str:
     return hashlib.sha256(value.encode("utf-8")).hexdigest()
 
 
 class TelegramOAuthProvider(
-    OAuthAuthorizationServerProvider[AuthorizationCode, RefreshToken, AccessToken]
+    OAuthAuthorizationServerProvider[AuthorizationCode, TelegramRefreshToken, TelegramAccessToken]
 ):
     """SQLite-backed MCP OAuth provider. Raw bearer and refresh tokens are never persisted."""
 
@@ -81,11 +91,19 @@ class TelegramOAuthProvider(
         except OSError:
             pass
 
-    def _connect(self) -> sqlite3.Connection:
+    @contextmanager
+    def _connect(self):
         db = sqlite3.connect(self.database_path, timeout=10, isolation_level="IMMEDIATE")
         db.row_factory = sqlite3.Row
         db.execute("PRAGMA busy_timeout=10000")
-        return db
+        try:
+            yield db
+            db.commit()
+        except Exception:
+            db.rollback()
+            raise
+        finally:
+            db.close()
 
     def _seal(self, value: str) -> bytes:
         return self._fernet.encrypt(value.encode("utf-8"))
@@ -202,18 +220,21 @@ class TelegramOAuthProvider(
         access = secrets.token_urlsafe(48)
         refresh = secrets.token_urlsafe(48)
         family = secrets.token_urlsafe(24)
-        access_data = AccessToken(
+        access_data = TelegramAccessToken(
             token=access,
             client_id=client.client_id,
             scopes=authorization_code.scopes,
             expires_at=now + 3600,
             resource=authorization_code.resource,
+            telegram_user_id=None,
         )
-        refresh_data = RefreshToken(
+        refresh_data = TelegramRefreshToken(
             token=refresh,
             client_id=client.client_id,
             scopes=authorization_code.scopes,
             expires_at=now + 60 * 60 * 24 * 30,
+            resource=authorization_code.resource,
+            telegram_user_id=None,
         )
         with self._connect() as db:
             row = db.execute(
@@ -222,9 +243,15 @@ class TelegramOAuthProvider(
             ).fetchone()
             if row is None or row["expires_at"] <= now:
                 raise TokenError("invalid_grant", "Authorization code was already used or expired")
-            stored = json.loads(row["payload"])["authorization_code"]
+            stored_payload = json.loads(row["payload"])
+            stored = stored_payload["authorization_code"]
             if stored["client_id"] != client.client_id:
                 raise TokenError("invalid_grant", "Authorization code client mismatch")
+            account_id = str(stored_payload.get("telegram_user_id") or "")
+            if not account_id:
+                raise TokenError("invalid_grant", "Telegram account binding is missing")
+            access_data.telegram_user_id = account_id
+            refresh_data.telegram_user_id = account_id
             db.execute("DELETE FROM oauth_codes WHERE code_hash=?", (_digest(authorization_code.code),))
             db.execute(
                 "INSERT INTO oauth_access_tokens(token_hash,payload,family_id,expires_at) VALUES (?,?,?,?)",
@@ -244,7 +271,7 @@ class TelegramOAuthProvider(
 
     async def load_refresh_token(
         self, client: OAuthClientInformationFull, refresh_token: str
-    ) -> RefreshToken | None:
+    ) -> TelegramRefreshToken | None:
         with self._connect() as db:
             row = db.execute(
                 "SELECT payload, expires_at FROM oauth_refresh_tokens WHERE token_hash=? AND expires_at>?",
@@ -252,28 +279,32 @@ class TelegramOAuthProvider(
             ).fetchone()
         if row is None:
             return None
-        token = RefreshToken.model_validate_json(row["payload"])
+        token = TelegramRefreshToken.model_validate_json(row["payload"])
         return token if token.client_id == client.client_id else None
 
     async def exchange_refresh_token(
-        self, client: OAuthClientInformationFull, refresh_token: RefreshToken, scopes: list[str]
+        self, client: OAuthClientInformationFull, refresh_token: TelegramRefreshToken, scopes: list[str]
     ) -> OAuthToken:
         if not client.client_id or refresh_token.client_id != client.client_id:
             raise TokenError("invalid_grant", "Refresh token client mismatch")
         now = int(time.time())
         new_access = secrets.token_urlsafe(48)
         new_refresh = secrets.token_urlsafe(48)
-        access_data = AccessToken(
+        access_data = TelegramAccessToken(
             token=new_access,
             client_id=client.client_id,
             scopes=scopes,
             expires_at=now + 3600,
+            resource=refresh_token.resource,
+            telegram_user_id=refresh_token.telegram_user_id,
         )
-        refresh_data = RefreshToken(
+        refresh_data = TelegramRefreshToken(
             token=new_refresh,
             client_id=client.client_id,
             scopes=scopes,
             expires_at=now + 60 * 60 * 24 * 30,
+            resource=refresh_token.resource,
+            telegram_user_id=refresh_token.telegram_user_id,
         )
         with self._connect() as db:
             row = db.execute(
@@ -301,13 +332,13 @@ class TelegramOAuthProvider(
             scope=" ".join(scopes),
         )
 
-    async def load_access_token(self, token: str) -> AccessToken | None:
+    async def load_access_token(self, token: str) -> TelegramAccessToken | None:
         with self._connect() as db:
             row = db.execute(
                 "SELECT payload, expires_at FROM oauth_access_tokens WHERE token_hash=? AND expires_at>?",
                 (_digest(token), time.time()),
             ).fetchone()
-        return AccessToken.model_validate_json(row["payload"]) if row else None
+        return TelegramAccessToken.model_validate_json(row["payload"]) if row else None
 
     async def revoke_token(self, token: AccessToken | RefreshToken) -> None:
         token_hash = _digest(token.token)
