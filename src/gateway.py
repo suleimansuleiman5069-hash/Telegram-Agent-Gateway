@@ -32,6 +32,7 @@ from starlette.routing import Route
 from starlette.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from pydantic import AnyHttpUrl
 from mcp.server.auth.settings import AuthSettings, ClientRegistrationOptions, RevocationOptions
+from mcp.server.auth.middleware.auth_context import get_access_token
 from oauth_provider import TelegramOAuthProvider
 
 load_dotenv()
@@ -280,9 +281,16 @@ def _origin_ok(request: Request) -> bool:
     return bool(origin) and urlparse(origin).netloc == urlparse(PUBLIC_BASE_URL).netloc
 
 async def _require_client():
+    auth_info = get_access_token()
+    expected_user_id = getattr(auth_info, "telegram_user_id", None) if auth_info else None
+    if not expected_user_id:
+        raise PermissionError("This MCP request has no Telegram account binding")
     client = await telegram_service.get_client()
     if not await client.is_user_authorized():
-        raise RuntimeError("Telegram is not authenticated; open telegram_get_auth_url first")
+        raise RuntimeError("Telegram is not authenticated; complete the OAuth Telegram sign-in first")
+    me = await client.get_me()
+    if str(me.id) != str(expected_user_id):
+        raise PermissionError("The active Telegram account does not match the account authorized for this OAuth token")
     return client
 
 async def _finish_login(state: dict[str, Any]) -> str | None:
@@ -462,6 +470,7 @@ async def telegram_list_dialogs(limit: int = 30) -> list[dict[str, Any]]:
     """List recent chats and channels; read-only."""
     if not 1 <= limit <= 100:
         raise ValueError("limit must be 1..100")
+    await _require_client()
     rows = await telegram_service.list_dialogs(limit=limit)
     return rows
 
@@ -470,6 +479,7 @@ async def telegram_search_messages(chat: str, query: str, limit: int = 30) -> li
     """Search message history in a selected chat; read-only."""
     if not query.strip() or len(query)>200 or not 1 <= limit <= 100:
         raise ValueError("Invalid query or limit")
+    await _require_client()
     return await telegram_service.search_messages(bot_username=chat,query=query,limit=limit)
 
 @mcp.tool()
@@ -477,12 +487,14 @@ async def telegram_get_chat_history(chat: str, limit: int = 30) -> list[dict[str
     """Read recent messages in a selected chat; read-only."""
     if not 1 <= limit <= 100:
         raise ValueError("limit must be 1..100")
+    await _require_client()
     return await telegram_service.get_chat_history(bot_username=chat,limit=limit)
 
 @mcp.tool()
 async def telegram_open_mini_app(bot: str, message_id: int | None = None, button_text: str | None = None, button_index: int | None = None, start_param: str | None = None) -> dict[str, Any]:
     """Open the real authenticated Telegram Mini App WebView in an isolated browser. Does not click, submit or purchase."""
     global browser_runtime,browser,browser_context,browser_page,active_app,last_snapshot_id,last_elements
+    await _require_client()
     result = await telegram_service.get_web_app_url(bot_username=bot,message_id=message_id,button_text=button_text,button_index=button_index,start_param=start_param)
     url = result.get("web_app_url","")
     if not url.startswith("https://"):
@@ -583,6 +595,7 @@ async def telegram_send_message(chat: str, message: str, owner_approved: bool = 
         raise PermissionError("Telegram message sending is disabled by server policy")
     if not owner_approved or not message.strip() or len(message)>4096:
         raise PermissionError("Approval and a message between 1 and 4096 characters are required")
+    await _require_client()
     result = await telegram_service.send_message(bot_username=chat,text=message)
     _audit("telegram.message.sent",chat=chat[:128],message_length=len(message))
     return {"sent":True,"result":result}
