@@ -18,6 +18,7 @@ from mcp.server.auth.provider import (
     AccessToken,
     AuthorizationCode,
     AuthorizationParams,
+    AuthorizeError,
     OAuthAuthorizationServerProvider,
     RefreshToken,
     TokenError,
@@ -52,6 +53,7 @@ class TelegramOAuthProvider(
         except Exception as exc:
             raise RuntimeError("SESSION_ENCRYPTION_KEY must be a valid Fernet key") from exc
         self.database_path.parent.mkdir(parents=True, exist_ok=True)
+        os.umask(0o077)
         with self._connect() as db:
             db.executescript(
                 """
@@ -136,6 +138,9 @@ class TelegramOAuthProvider(
             )
 
     async def authorize(self, client: OAuthClientInformationFull, params: AuthorizationParams) -> str:
+        expected_resource = self.public_base_url + "/mcp"
+        if str(params.resource or "").rstrip("/") != expected_resource.rstrip("/"):
+            raise AuthorizeError("invalid_request", "The authorization request must target this MCP resource")
         if not client.client_id:
             raise ValueError("OAuth client ID is missing")
         state = secrets.token_urlsafe(32)
@@ -347,7 +352,13 @@ class TelegramOAuthProvider(
                 "SELECT payload, expires_at FROM oauth_access_tokens WHERE token_hash=? AND expires_at>?",
                 (_digest(token), time.time()),
             ).fetchone()
-        return TelegramAccessToken.model_validate_json(row["payload"]) if row else None
+        if row is None:
+            return None
+        access = TelegramAccessToken.model_validate_json(row["payload"])
+        expected_resource = self.public_base_url + "/mcp"
+        if access.resource != expected_resource:
+            return None
+        return access
 
     async def revoke_token(self, token: AccessToken | RefreshToken) -> None:
         token_hash = _digest(token.token)
