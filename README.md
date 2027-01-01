@@ -33,6 +33,12 @@
 
 لا يستطيع MCP agent الموافقة على الإجراء نيابة عن المالك. تُحظر حقول كلمات المرور ورموز التحقق وبيانات البطاقات والمحافظ، كما تُحظر عناصر Mini App التي تُصنّف كمالية أو عالية التأثير. Chromium المستقل لا يحاكي كل خصائص Telegram WebApp native bridge؛ اختبر كل تطبيق على حدة.
 
+## Telegram account actions
+
+Use `telegram_request_action` for allowlisted account operations such as sending/editing a message, forwarding, reactions, polls, drafts, scheduling, joining/leaving chats, pinning, chat settings, invite links, and contact/blocklist changes. Every action returns a one-time approval link. Open it in the same browser used for Telegram sign-in, review the exact target and arguments, then approve or cancel. Check the result with `telegram_action_status`.
+
+Bulk messaging, arbitrary Python execution, deleting chat history/chats, payments, wallet operations, trading and withdrawals are not exposed. The agent cannot approve its own request.
+
 ## Current verification boundary
 
 - **Deployed:** commit `fb9bee0` merged to `main`; Railway Gateway and Browser services report `SUCCESS`.
