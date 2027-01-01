@@ -635,7 +635,7 @@ app = mcp.streamable_http_app()
 
 async def _oauth_metadata(request: Request) -> Response:
     return JSONResponse({
-        "issuer": PUBLIC_BASE_URL,
+        "issuer": str(mcp.settings.auth.issuer_url),
         "authorization_endpoint": PUBLIC_BASE_URL + "/authorize",
         "token_endpoint": PUBLIC_BASE_URL + "/token",
         "registration_endpoint": PUBLIC_BASE_URL + "/register",
