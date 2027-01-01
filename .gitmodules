@@ -28,3 +28,9 @@
 [submodule "vendor/tma-test-framework"]
 	path = vendor/tma-test-framework
 	url = https://github.com/DaymaNKinG990/tma-test-framework.git
+[submodule "vendor/nguyenvanduocit-telegram-mcp"]
+	path = vendor/nguyenvanduocit-telegram-mcp
+	url = https://github.com/nguyenvanduocit/telegram-mcp.git
+[submodule "vendor/tma-devkit"]
+	path = vendor/tma-devkit
+	url = https://github.com/Deus-org/tma-devkit.git
