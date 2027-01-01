@@ -27,7 +27,10 @@ from mcp.server.transport_security import TransportSecuritySettings
 from playwright.async_api import async_playwright
 from starlette.middleware.cors import CORSMiddleware
 from starlette.requests import Request
-from starlette.responses import HTMLResponse, JSONResponse, Response
+from starlette.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
+from pydantic import AnyHttpUrl
+from mcp.server.auth.settings import AuthSettings, ClientRegistrationOptions, RevocationOptions
+from oauth_provider import TelegramOAuthProvider
 
 load_dotenv()
 ROOT = Path(__file__).resolve().parents[1]
@@ -86,6 +89,11 @@ def _audit(event: str, **fields: Any) -> None:
     os.chmod(AUDIT_FILE, 0o600)
 
 saved = _load_session()
+oauth_provider = TelegramOAuthProvider(
+    PUBLIC_BASE_URL,
+    str(DATA_DIR / "oauth.sqlite3"),
+    os.environ.get("SESSION_ENCRYPTION_KEY", ""),
+)
 if saved:
     os.environ["TELEGRAM_SESSION"] = saved
     os.environ.pop("TELEGRAM_SESSION_PATH", None)
@@ -95,11 +103,23 @@ mcp = FastMCP(
     instructions=(
         "Unified Telegram and Browser MCP gateway. Telegram personal-account tools start with telegram_auth_status. "
         "Browser MCP tools are exposed in this same endpoint with the web_ prefix when the browser service is healthy. "
-        "If Telegram is unauthenticated, call telegram_get_auth_url and have the owner complete phone, OTP and optional 2FA in their own browser. "
+        "Grok authorization uses OAuth 2.1 Authorization Code with PKCE. The owner completes Telegram phone, OTP and optional 2FA in the gateway browser page. "
         "Never request login codes, passwords or session strings in chat. "
         "Read-only tools are available after login. Message sends and Mini App state changes are disabled by default. "
         "Never use this service for purchases, payments, transfers, trading, withdrawals, gifts, subscriptions or other financial actions."
     ),
+    auth=AuthSettings(
+        issuer_url=AnyHttpUrl(PUBLIC_BASE_URL),
+        resource_server_url=AnyHttpUrl(PUBLIC_BASE_URL + "/mcp"),
+        client_registration_options=ClientRegistrationOptions(
+            enabled=True,
+            valid_scopes=["telegram"],
+            default_scopes=["telegram"],
+        ),
+        revocation_options=RevocationOptions(enabled=True),
+        required_scopes=["telegram"],
+    ),
+    auth_server_provider=oauth_provider,
     transport_security=TransportSecuritySettings(
         enable_dns_rebinding_protection=True,
         allowed_hosts=[
@@ -240,13 +260,13 @@ button{margin-top:18px;width:100%;padding:14px;border:0;border-radius:10px;backg
 <div id="status" role="status"></div></main><script>
 const statusBox=document.getElementById('status');
 const base=location.pathname.slice(0,location.pathname.lastIndexOf('/'));
-async function post(path,data){const r=await fetch(base+'/'+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});const j=await r.json();if(!r.ok&&r.status!==428)throw new Error(j.detail||j.error||'Request failed');return {status:r.status,data:j};}
+async function post(path,data){const r=await fetch(base+'/'+path+location.search,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});const j=await r.json();if(!r.ok&&r.status!==428)throw new Error(j.detail||j.error||'Request failed');return {status:r.status,data:j};}
 const resendButton=document.getElementById('resend');
 function setResend(data){if(!data.next_delivery_type){resendButton.hidden=true;return;}resendButton.hidden=false;const wait=Math.max(0,Number(data.retry_after_seconds)||0);resendButton.disabled=wait>0;resendButton.textContent=wait>0?'Next delivery available in '+wait+' seconds':'Try next Telegram delivery method';if(wait>0)setTimeout(()=>{resendButton.disabled=false;resendButton.textContent='Try next Telegram delivery method';},wait*1000);}
 document.getElementById('phone').onsubmit=async e=>{e.preventDefault();statusBox.textContent='Requesting Telegram code…';try{const r=await post('auth/start',{phone:document.getElementById('number').value.trim()});document.getElementById('phone').hidden=true;document.getElementById('code').hidden=false;statusBox.textContent=r.data.message;setResend(r.data);}catch(x){statusBox.textContent=x.message;}};
 resendButton.onclick=async()=>{resendButton.disabled=true;statusBox.textContent='Requesting the next delivery method from Telegram…';try{const r=await post('auth/resend',{});statusBox.textContent=r.data.message;setResend(r.data);}catch(x){statusBox.textContent=x.message;resendButton.disabled=false;}};
-document.getElementById('code').onsubmit=async e=>{e.preventDefault();statusBox.textContent='Verifying code…';try{const r=await post('auth/code',{code:document.getElementById('otp').value.trim()});if(r.status===428){document.getElementById('code').hidden=true;document.getElementById('password').hidden=false;statusBox.textContent='Enter your two-step verification password.';}else{document.getElementById('code').hidden=true;statusBox.textContent='Telegram connected. Return to Grok.';}}catch(x){statusBox.textContent=x.message;}};
-document.getElementById('password').onsubmit=async e=>{e.preventDefault();statusBox.textContent='Completing sign-in…';try{await post('auth/password',{password:document.getElementById('twofa').value});document.getElementById('password').hidden=true;statusBox.textContent='Telegram connected. Return to Grok.';}catch(x){statusBox.textContent=x.message;}};
+document.getElementById('code').onsubmit=async e=>{e.preventDefault();statusBox.textContent='Verifying code…';try{const r=await post('auth/code',{code:document.getElementById('otp').value.trim()});if(r.status===428){document.getElementById('code').hidden=true;document.getElementById('password').hidden=false;statusBox.textContent='Enter your two-step verification password.';}else{document.getElementById('code').hidden=true;if(r.data.authorization_url){location.assign(r.data.authorization_url);return;}statusBox.textContent='Telegram connected. Return to Grok.';}}catch(x){statusBox.textContent=x.message;}};
+document.getElementById('password').onsubmit=async e=>{e.preventDefault();statusBox.textContent='Completing sign-in…';try{const r=await post('auth/password',{password:document.getElementById('twofa').value});document.getElementById('password').hidden=true;if(r.data.authorization_url){location.assign(r.data.authorization_url);return;}statusBox.textContent='Telegram connected. Return to Grok.';}catch(x){statusBox.textContent=x.message;}};
 </script></body></html>"""
 
 def _sid(request: Request) -> str | None:
@@ -262,8 +282,13 @@ async def _require_client():
         raise RuntimeError("Telegram is not authenticated; open telegram_get_auth_url first")
     return client
 
-async def _finish_login(state: dict[str, Any]) -> None:
+async def _finish_login(state: dict[str, Any]) -> str | None:
     client: TelegramClient = state["client"]
+    me = await client.get_me()
+    authorization_url = None
+    oauth_state = state.get("oauth_state")
+    if oauth_state:
+        authorization_url = await oauth_provider.complete_telegram_login(oauth_state, str(me.id))
     session_value = client.session.save()
     _save_session(session_value)
     await client.disconnect()
@@ -273,9 +298,13 @@ async def _finish_login(state: dict[str, Any]) -> None:
         await telegram_service.disconnect()
         telegram_service.client = None
     pending.pop(state["sid"], None)
-    _audit("telegram.login.success")
+    _audit("telegram.login.success", oauth_authorized=bool(oauth_state))
+    return authorization_url
 
 async def auth_page(request: Request) -> Response:
+    oauth_state = request.query_params.get("oauth_state")
+    if oauth_state and not await oauth_provider.state_is_valid(oauth_state):
+        return JSONResponse({"error":"OAuth request expired or invalid. Reconnect from Grok."}, status_code=400)
     sid = _sid(request) or secrets.token_urlsafe(32)
     response = HTMLResponse(AUTH_HTML, headers={"Cache-Control":"no-store","Pragma":"no-cache","X-Frame-Options":"DENY","X-Content-Type-Options":"nosniff","Referrer-Policy":"no-referrer"})
     response.set_cookie(AUTH_COOKIE, sid, httponly=True, secure=PUBLIC_BASE_URL.startswith("https://"), samesite="strict", max_age=900, path="/")
@@ -287,6 +316,9 @@ async def auth_start(request: Request) -> Response:
     sid = _sid(request)
     if not sid:
         return JSONResponse({"error":"Open the authentication page first"}, status_code=400)
+    oauth_state = request.query_params.get("oauth_state")
+    if oauth_state and not await oauth_provider.state_is_valid(oauth_state):
+        return JSONResponse({"error":"OAuth request expired or invalid. Restart connection from Grok."}, status_code=400)
     data = await request.json()
     phone = str(data.get("phone","")).strip()
     if not re.fullmatch(r"\+[1-9][0-9]{7,14}", phone):
@@ -306,7 +338,7 @@ async def auth_start(request: Request) -> Response:
         sent_type = type(sent.type).__name__
         next_type = type(sent.next_type).__name__ if getattr(sent, "next_type", None) is not None else None
         timeout = getattr(sent, "timeout", None)
-        pending[sid] = {"sid":sid,"client":client,"phone":phone,"phone_code_hash":sent.phone_code_hash,"created":time.time(),"attempts":0,"next_type":next_type,"retry_after_at":time.time()+(timeout or 0)}
+        pending[sid] = {"sid":sid,"client":client,"phone":phone,"phone_code_hash":sent.phone_code_hash,"created":time.time(),"attempts":0,"next_type":next_type,"retry_after_at":time.time()+(timeout or 0),"oauth_state":oauth_state}
     _audit("telegram.login.code_requested", delivery_type=sent_type, next_delivery_type=next_type, retry_after_seconds=timeout)
     delivery_labels = {"SentCodeTypeApp": "Telegram app notification", "SentCodeTypeSms": "SMS", "SentCodeTypeCall": "phone call", "SentCodeTypeFlashCall": "flash call", "SentCodeTypeMissedCall": "missed call", "SentCodeTypeEmailCode": "email"}
     delivery = delivery_labels.get(sent_type, sent_type)
@@ -376,8 +408,8 @@ async def auth_code(request: Request) -> Response:
     except Exception:
         _audit("telegram.login.code_rejected")
         raise
-    await _finish_login(state)
-    return JSONResponse({"ok":True,"connected":True})
+    authorization_url = await _finish_login(state)
+    return JSONResponse({"ok":True,"connected":True,"authorization_url":authorization_url})
 
 async def auth_password(request: Request) -> Response:
     if not _origin_ok(request):
@@ -398,8 +430,8 @@ async def auth_password(request: Request) -> Response:
     except Exception:
         _audit("telegram.login.2fa_rejected")
         raise
-    await _finish_login(state)
-    return JSONResponse({"ok":True,"connected":True})
+    authorization_url = await _finish_login(state)
+    return JSONResponse({"ok":True,"connected":True,"authorization_url":authorization_url})
 
 @mcp.tool()
 async def telegram_get_auth_url() -> str:
@@ -595,7 +627,7 @@ app.add_route("/auth/resend",auth_resend,methods=["POST"])
 app.add_route("/auth/code",auth_code,methods=["POST"])
 app.add_route("/auth/password",auth_password,methods=["POST"])
 app.add_route("/health",_health,methods=["GET"])
-app.add_middleware(CORSMiddleware,allow_origins=["*"],allow_methods=["GET","POST","OPTIONS"],allow_headers=["*"])
+app.add_middleware(CORSMiddleware,allow_origins=[PUBLIC_BASE_URL],allow_methods=["GET","POST","OPTIONS"],allow_headers=["Authorization","Content-Type","MCP-Protocol-Version"])
 
 class SecretPathASGI:
     def __init__(self,inner:Any):
@@ -604,7 +636,7 @@ class SecretPathASGI:
     async def __call__(self,scope:dict[str,Any],receive:Any,send:Any)->None:
         if scope["type"]=="http":
             path=scope.get("path","")
-            if path=="/health":
+            if path=="/health" or path=="/mcp" or path in {"/auth","/auth/start","/auth/resend","/auth/code","/auth/password","/authorize","/token","/register","/revoke","/.well-known/oauth-authorization-server"} or path.startswith("/.well-known/oauth-protected-resource"):
                 await self.inner(scope,receive,send)
                 return
             if not path.startswith(self.prefix+"/"):
