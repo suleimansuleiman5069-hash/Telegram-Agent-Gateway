@@ -8,11 +8,11 @@
 - Authorization codes expire quickly and are single-use. Refresh tokens rotate; re-use invalidates the old grant. Revocation invalidates the token family.
 - Tokens are checked for expiry, required scope, and the configured MCP resource audience.
 - OAuth login displays the registered client name and requested scope. Only continue if you initiated the connection in Grok.
-- Keep `TELEGRAM_WRITE_ENABLED=false` and `MINIAPP_ACTIONS_ENABLED=false`. Do not enable them based on the model's `owner_approved` argument.
-- Grok's remote MCP integration does not provide a server-side human approval guarantee for every tool call. The `owner_approved` argument is model-supplied, not proof of a human approval dialog.
-- Mini App actions require a server-side feature flag and a purpose, but these are not cryptographic proof of a human approval. Text-based risk filters cannot classify every app-specific workflow. Keep `MINIAPP_ACTIONS_ENABLED=false`.
+- Keep `TELEGRAM_WRITE_ENABLED=false` and `MINIAPP_ACTIONS_ENABLED=false`. The legacy direct-write paths remain disabled.
+- New Mini App click/fill operations use a separate, short-lived owner approval flow. The approval token is one-time; the approval page requires the browser session created by Telegram sign-in, same-origin POST, an unexpired request, and an unchanged page snapshot. The MCP agent cannot approve by setting a model argument.
+- Mini App requests reject credential, payment, wallet, and high-impact controls. Text classification is defense-in-depth, not a semantic guarantee; the owner must review the exact app, control, purpose, and value before approving.
 - No payment, purchase, transfer, trading, withdrawal, gift, subscription, bulk messaging, or arbitrary-code execution tools are exposed.
 - Audit records include action metadata but omit message bodies, login codes, passwords, and session material.
 - The Docker runtime runs as a non-root user, drops Linux capabilities, and enables no-new-privileges.
 - The gateway is single-account and single-process. Do not scale replicas against the same Telegram session or SQLite volume.
-- This release is not production-ready until PR CI, Railway deployment, Grok OAuth, actual Telegram login, token refresh/revocation, and Mini App compatibility are verified.
+- This release is not production-ready until CI, Railway deployment, Grok OAuth, actual Telegram login, token refresh/revocation, owner approval round-trip, and Mini App compatibility are verified.
