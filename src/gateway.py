@@ -28,6 +28,7 @@ from mcp.server.transport_security import TransportSecuritySettings
 from playwright.async_api import async_playwright
 from starlette.middleware.cors import CORSMiddleware
 from starlette.requests import Request
+from starlette.routing import Route
 from starlette.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from pydantic import AnyHttpUrl
 from mcp.server.auth.settings import AuthSettings, ClientRegistrationOptions, RevocationOptions
@@ -618,6 +619,26 @@ async def _shutdown() -> None:
     await telegram_service.disconnect()
 
 app = mcp.streamable_http_app()
+
+async def _oauth_metadata(request: Request) -> Response:
+    return JSONResponse({
+        "issuer": PUBLIC_BASE_URL,
+        "authorization_endpoint": PUBLIC_BASE_URL + "/authorize",
+        "token_endpoint": PUBLIC_BASE_URL + "/token",
+        "registration_endpoint": PUBLIC_BASE_URL + "/register",
+        "revocation_endpoint": PUBLIC_BASE_URL + "/revoke",
+        "scopes_supported": ["telegram"],
+        "response_types_supported": ["code"],
+        "grant_types_supported": ["authorization_code", "refresh_token"],
+        "token_endpoint_auth_methods_supported": ["none", "client_secret_post", "client_secret_basic"],
+        "code_challenge_methods_supported": ["S256"],
+    }, headers={"Cache-Control": "public, max-age=300", "Access-Control-Allow-Origin": "*"})
+
+app.routes.insert(0, Route(
+    "/.well-known/oauth-authorization-server",
+    endpoint=_oauth_metadata,
+    methods=["GET", "OPTIONS"],
+))
 _original_lifespan = app.router.lifespan_context
 
 
@@ -636,7 +657,7 @@ app.add_route("/auth/resend",auth_resend,methods=["POST"])
 app.add_route("/auth/code",auth_code,methods=["POST"])
 app.add_route("/auth/password",auth_password,methods=["POST"])
 app.add_route("/health",_health,methods=["GET"])
-app.add_middleware(CORSMiddleware,allow_origins=[PUBLIC_BASE_URL],allow_methods=["GET","POST","OPTIONS"],allow_headers=["Authorization","Content-Type","MCP-Protocol-Version"])
+app.add_middleware(CORSMiddleware,allow_origins=["*"],allow_methods=["GET","POST","OPTIONS"],allow_headers=["Authorization","Content-Type","MCP-Protocol-Version"])
 
 class SecretPathASGI:
     def __init__(self,inner:Any):
