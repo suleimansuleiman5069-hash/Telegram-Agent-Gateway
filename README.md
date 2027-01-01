@@ -35,7 +35,7 @@
 
 ## Telegram account actions
 
-Call `telegram_list_supported_actions` to discover the exact action names and argument schema. Use `telegram_request_action` for allowlisted account operations such as sending/editing a message, forwarding, reactions, polls, drafts, scheduling, joining/leaving chats, pinning, chat settings, invite links, and contact/blocklist changes. Every action returns a one-time approval link. Open it in the same browser used for Telegram sign-in, review the exact target and arguments, then approve or cancel. Check the result with `telegram_action_status`.
+Call `telegram_list_supported_actions` to discover exact action names and argument schemas. Use `telegram_request_action` for validated, allowlisted non-financial account operations such as sending/editing messages, forwarding, reactions, polls, drafts, scheduling, joining/leaving chats, pinning, chat settings, invite links, and contact/blocklist changes. These operations execute immediately under the connected Telegram OAuth session and are recorded in the audit log; no separate per-action approval link is required. Financial and wallet operations are not exposed. Mini App click/fill actions retain their separate safeguards.
 
 Bulk messaging, arbitrary Python execution, deleting chat history/chats, payments, wallet operations, trading and withdrawals are not exposed. The agent cannot approve its own request.
 
