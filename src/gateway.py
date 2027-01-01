@@ -206,6 +206,11 @@ async def auth_password(request: Request) -> Response:
     state = pending.get(_sid(request) or "")
     if not state or not state.get("password_required") or time.time()-state["created"] > 900:
         return JSONResponse({"error":"No active two-step challenge"},status_code=400)
+    state["password_attempts"] = state.get("password_attempts",0) + 1
+    if state["password_attempts"] > 5:
+        await state["client"].disconnect()
+        pending.pop(state["sid"],None)
+        return JSONResponse({"error":"Too many password attempts. Start again."},status_code=429)
     password = str((await request.json()).get("password",""))
     if not password or len(password)>1024:
         return JSONResponse({"error":"Invalid password"},status_code=400)
