@@ -336,7 +336,7 @@ async def miniapp_click(element_index: int, snapshot_id: str, purpose: str, owne
     element = last_elements[element_index]
     if not element["visible"] or element["disabled"]:
         raise ValueError("Element is hidden or disabled")
-    risky = re.compile(r"\\b(?:pay|payment|purchase|buy|checkout|deposit|withdraw|transfer|trade|trading|swap|stake|subscribe|subscription|invoice|billing|gift)\\b|شراء|دفع|سحب|تحويل|تداول|اشتراك|هدية|فاتورة",re.IGNORECASE)
+    risky = re.compile(r"\b(?:pay|payment|purchase|buy|checkout|deposit|withdraw|transfer|trade|trading|swap|stake|subscribe|subscription|invoice|billing|gift)\b|شراء|دفع|سحب|تحويل|تداول|اشتراك|هدية|فاتورة",re.IGNORECASE)
     if risky.search((element.get("text") or "") + " " + (element.get("aria_label") or "")):
         raise PermissionError("Financial, purchase, transfer and gift actions are blocked by gateway policy")
     locator = browser_page.locator("button, a[href], input, textarea, select, [role=button]").nth(element_index)
