@@ -1,6 +1,9 @@
 from __future__ import annotations
 
 import asyncio
+import base64
+import io
+import qrcode
 import json
 import hashlib
 import html
@@ -240,6 +243,7 @@ async def _register_browser_tools(stack: AsyncExitStack) -> None:
 
 pending: dict[str, dict[str, Any]] = {}
 pending_lock = asyncio.Lock()
+qr_results: dict[str, dict[str, Any]] = {}
 browser_runtime = browser = browser_context = browser_page = None
 active_app: dict[str, Any] | None = None
 last_snapshot_id: str | None = None
@@ -259,6 +263,7 @@ button{margin-top:18px;width:100%;padding:14px;border:0;border-radius:10px;backg
 <p>Enter your phone number, the code sent by Telegram and your optional two-step password on this page only. Never paste them into Grok or any chat.</p>
 <p>When Telegram selects “Telegram app”, check the verified Telegram service chat on this same account, including archived chats and notifications on every signed-in device. This is not an SMS request. Keep this page open while waiting.</p>
 <form id="phone"><label for="number">Phone number (international format)</label><input id="number" autocomplete="tel" placeholder="+213..." required><button>Send Telegram code</button></form>
+<button id="qrstart" type="button">Sign in with Telegram QR</button><div id="qrbox" hidden><p>Scan this QR code using Telegram on a device already signed in.</p><img id="qrimage" alt="Telegram login QR code" width="240" height="240"><button id="qrrefresh" type="button">Refresh QR</button></div>
 <form id="code" hidden><label for="otp">Telegram verification code</label><input id="otp" inputmode="numeric" autocomplete="one-time-code" required><button>Verify code</button></form>
 <button id="resend" type="button" hidden>Try next Telegram delivery method</button>
 <form id="password" hidden><label for="twofa">Two-step verification password</label><input id="twofa" type="password" autocomplete="current-password" required><button>Complete sign-in</button></form>
@@ -267,6 +272,9 @@ const statusBox=document.getElementById('status');
 const base=location.pathname.slice(0,location.pathname.lastIndexOf('/'));
 async function post(path,data){const r=await fetch(base+'/'+path+location.search,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});const j=await r.json();if(!r.ok&&r.status!==428)throw new Error(j.detail||j.error||'Request failed');return {status:r.status,data:j};}
 const resendButton=document.getElementById('resend');
+let qrPoll=null;let qrVersion=0;
+document.getElementById('qrstart').onclick=async()=>{statusBox.textContent='Creating a Telegram QR login…';try{const r=await post('auth/qr/start',{});document.getElementById('phone').hidden=true;document.getElementById('qrstart').hidden=true;document.getElementById('qrbox').hidden=false;document.getElementById('qrimage').src=r.data.qr_data_url;qrVersion=r.data.qr_version||1;statusBox.textContent='Scan the QR using Telegram → Settings → Devices → Link Desktop Device.';if(qrPoll)clearInterval(qrPoll);qrPoll=setInterval(async()=>{try{const s=await post('auth/qr/status',{version:qrVersion});if(s.data.qr_data_url&&s.data.qr_version>qrVersion){document.getElementById('qrimage').src=s.data.qr_data_url;qrVersion=s.data.qr_version;statusBox.textContent='A fresh Telegram QR code is ready. Scan it now.';}if(s.data.password_required){clearInterval(qrPoll);document.getElementById('qrbox').hidden=true;document.getElementById('password').hidden=false;statusBox.textContent='Telegram requires your two-step verification password.';}else if(s.data.connected){clearInterval(qrPoll);document.getElementById('qrbox').hidden=true;if(s.data.authorization_url){location.assign(s.data.authorization_url);return;}statusBox.textContent='Telegram connected. Return to Grok.';}else if(s.data.error){clearInterval(qrPoll);statusBox.textContent=s.data.error;}}catch(x){clearInterval(qrPoll);statusBox.textContent=x.message;}},1500);}catch(x){statusBox.textContent=x.message;}};
+document.getElementById('qrrefresh').onclick=async()=>{document.getElementById('qrrefresh').disabled=true;statusBox.textContent='Refreshing Telegram QR…';try{const r=await post('auth/qr/refresh',{});document.getElementById('qrimage').src=r.data.qr_data_url;qrVersion=r.data.qr_version;statusBox.textContent='Scan the refreshed QR using Telegram → Settings → Devices → Link Desktop Device.';}catch(x){statusBox.textContent=x.message;}finally{document.getElementById('qrrefresh').disabled=false;}};
 function setResend(data){if(!data.next_delivery_type){resendButton.hidden=true;return;}resendButton.hidden=false;const wait=Math.max(0,Number(data.retry_after_seconds)||0);resendButton.disabled=wait>0;resendButton.textContent=wait>0?'Next delivery available in '+wait+' seconds':'Try next Telegram delivery method';if(wait>0)setTimeout(()=>{resendButton.disabled=false;resendButton.textContent='Try next Telegram delivery method';},wait*1000);}
 document.getElementById('phone').onsubmit=async e=>{e.preventDefault();statusBox.textContent='Requesting Telegram code…';try{const r=await post('auth/start',{phone:document.getElementById('number').value.trim()});document.getElementById('phone').hidden=true;document.getElementById('code').hidden=false;statusBox.textContent=r.data.message;setResend(r.data);}catch(x){statusBox.textContent=x.message;}};
 resendButton.onclick=async()=>{resendButton.disabled=true;statusBox.textContent='Requesting the next delivery method from Telegram…';try{const r=await post('auth/resend',{});statusBox.textContent=r.data.message;setResend(r.data);}catch(x){statusBox.textContent=x.message;resendButton.disabled=false;}};
@@ -343,16 +351,35 @@ async def auth_start(request: Request) -> Response:
     if not re.fullmatch(r"\+[1-9][0-9]{7,14}", phone):
         return JSONResponse({"error":"Invalid international phone number"}, status_code=400)
     async with pending_lock:
-        old = pending.pop(sid, None)
-        if old:
-            await old["client"].disconnect()
+        existing = pending.get(sid)
+        if existing and time.time() - existing["created"] <= 900:
+            return JSONResponse({
+                "error": "An authentication challenge is already active. Complete it or wait for it to expire before starting another.",
+                "challenge_active": True,
+                "expires_in_seconds": max(0, 900 - int(time.time() - existing["created"])),
+            }, status_code=409)
+        if existing:
+            pending.pop(sid, None)
+            try:
+                await existing["client"].disconnect()
+            except Exception as cleanup_exc:
+                _audit("telegram.login.expired_challenge_cleanup_failed", error_type=type(cleanup_exc).__name__)
         client = TelegramClient(StringSession(), int(os.environ["TELEGRAM_API_ID"]), os.environ["TELEGRAM_API_HASH"])
-        await client.connect()
         try:
+            await client.connect()
             sent = await client.send_code_request(phone)
-        except Exception:
-            await client.disconnect()
-            _audit("telegram.login.code_request_failed")
+        except Exception as exc:
+            try:
+                await client.disconnect()
+            except Exception as cleanup_exc:
+                _audit("telegram.login.client_cleanup_failed", error_type=type(cleanup_exc).__name__)
+            rpc_code = getattr(exc, "code", None)
+            _audit(
+                "telegram.login.code_request_failed",
+                error_type=type(exc).__name__,
+                rpc_code=rpc_code if isinstance(rpc_code, int) else None,
+            )
+            logger.exception("Telegram code request failed (type=%s, rpc_code=%s)", type(exc).__name__, rpc_code)
             raise
         sent_type = type(sent.type).__name__
         next_type = type(sent.next_type).__name__ if getattr(sent, "next_type", None) is not None else None
@@ -404,6 +431,136 @@ async def auth_resend(request: Request) -> Response:
             details.append(f"Retry interval: {timeout} seconds.")
         details.append("Check the delivery channel above. Do not request repeated codes.")
         return JSONResponse({"ok":True,"message":"\n".join(details),"delivery_type":sent_type,"next_delivery_type":next_type,"retry_after_seconds":timeout})
+
+def _qr_data_url(qr: Any) -> str:
+    return "data:image/png;base64," + base64.b64encode(image_buffer.getvalue()).decode("ascii")
+
+
+async def _wait_qr_login(sid: str, state: dict[str, Any]) -> None:
+    try:
+        while pending.get(sid) is state:
+            try:
+                await state["qr"].wait()
+                break
+            except asyncio.TimeoutError:
+                if time.time() - state["created"] > 900:
+                    raise
+                await state["qr"].recreate()
+                state["qr_version"] = state.get("qr_version", 1) + 1
+                state["qr_data_url"] = _qr_data_url(state["qr"])
+                _audit("telegram.login.qr_auto_refreshed")
+        if pending.get(sid) is not state:
+            return
+        authorization_url = await _finish_login(state)
+        qr_results[sid] = {"connected": True, "authorization_url": authorization_url}
+    except SessionPasswordNeededError:
+        state["password_required"] = True
+        _audit("telegram.login.qr_2fa_required")
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:
+        _audit("telegram.login.qr_failed", error_type=type(exc).__name__, rpc_code=getattr(exc, "code", None))
+        logger.exception("Telegram QR login failed (type=%s)", type(exc).__name__)
+        try:
+            await state["client"].disconnect()
+        except Exception:
+            pass
+        pending.pop(sid, None)
+        qr_results[sid] = {"error": "Telegram QR login failed or expired. Start a new QR challenge."}
+
+
+async def auth_qr_start(request: Request) -> Response:
+    if not _origin_ok(request):
+        return JSONResponse({"error":"Invalid origin"}, status_code=403)
+    sid = _sid(request)
+    if not sid:
+        return JSONResponse({"error":"Open the authentication page first"}, status_code=400)
+    oauth_state = request.query_params.get("oauth_state")
+    if oauth_state and not await oauth_provider.state_is_valid(oauth_state):
+        return JSONResponse({"error":"OAuth request expired or invalid. Restart connection from Grok."}, status_code=400)
+    async with pending_lock:
+        existing = pending.get(sid)
+        if existing and time.time() - existing["created"] <= 900:
+            return JSONResponse({"error":"An authentication challenge is already active. Finish it or wait for it to expire.", "challenge_active":True}, status_code=409)
+        if existing:
+            pending.pop(sid, None)
+            try:
+                await existing["client"].disconnect()
+            except Exception:
+                pass
+        qr_results.pop(sid, None)
+        client = TelegramClient(StringSession(), int(os.environ["TELEGRAM_API_ID"]), os.environ["TELEGRAM_API_HASH"])
+        try:
+            await client.connect()
+            qr = await client.qr_login()
+            image_buffer = io.BytesIO()
+            qrcode.make(qr.url).save(image_buffer, format="PNG")
+        except Exception as exc:
+            try:
+                await client.disconnect()
+            except Exception:
+                pass
+            _audit("telegram.login.qr_start_failed", error_type=type(exc).__name__, rpc_code=getattr(exc, "code", None))
+            logger.exception("Telegram QR challenge creation failed (type=%s)", type(exc).__name__)
+            return JSONResponse({"error":"Telegram could not create a QR challenge. Try again later."}, status_code=502)
+        state = {"sid":sid,"client":client,"created":time.time(),"oauth_state":oauth_state,"qr":qr,"attempts":0,"qr_version":1}
+        state["qr_data_url"] = _qr_data_url(qr)
+        pending[sid] = state
+        state["qr_task"] = asyncio.create_task(_wait_qr_login(sid, state))
+    _audit("telegram.login.qr_requested")
+    return JSONResponse({"ok":True,"qr_data_url":state["qr_data_url"],"qr_version":state["qr_version"],"expires_at":getattr(qr,"expires",None)})
+
+
+async def auth_qr_refresh(request: Request) -> Response:
+    if not _origin_ok(request):
+        return JSONResponse({"error":"Invalid origin"}, status_code=403)
+    sid = _sid(request) or ""
+    async with pending_lock:
+        state = pending.get(sid)
+        if not state or not state.get("qr") or state.get("password_required") or time.time()-state["created"] > 900:
+            return JSONResponse({"error":"No active QR challenge to refresh. Start a new login."}, status_code=400)
+        task = state.get("qr_task")
+        if task and not task.done():
+            task.cancel()
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
+        try:
+            await state["qr"].recreate()
+            state["qr_version"] = state.get("qr_version", 0) + 1
+            state["qr_data_url"] = _qr_data_url(state["qr"])
+            state["created"] = time.time()
+            state["qr_task"] = asyncio.create_task(_wait_qr_login(sid, state))
+        except Exception as exc:
+            _audit("telegram.login.qr_refresh_failed", error_type=type(exc).__name__, rpc_code=getattr(exc, "code", None))
+            logger.exception("Telegram QR refresh failed (type=%s)", type(exc).__name__)
+            return JSONResponse({"error":"Telegram could not refresh the QR code. Try again later."}, status_code=502)
+    _audit("telegram.login.qr_refreshed")
+    return JSONResponse({"ok":True,"qr_data_url":state["qr_data_url"],"qr_version":state["qr_version"]})
+
+
+async def auth_qr_status(request: Request) -> Response:
+    if not _origin_ok(request):
+        return JSONResponse({"error":"Invalid origin"}, status_code=403)
+    sid = _sid(request) or ""
+    result = qr_results.pop(sid, None)
+    if result:
+        return JSONResponse(result)
+    state = pending.get(sid)
+    if not state or time.time()-state["created"] > 900:
+        return JSONResponse({"error":"QR login challenge expired. Start again."}, status_code=400)
+    if state.get("password_required"):
+        return JSONResponse({"password_required":True})
+    try:
+        data = await request.json()
+    except Exception:
+        data = {}
+    client_version = data.get("version", 0)
+    if state.get("qr_version", 0) > client_version:
+        return JSONResponse({"pending":True,"qr_version":state["qr_version"],"qr_data_url":state["qr_data_url"]})
+    return JSONResponse({"pending":True,"qr_version":state.get("qr_version", 1)})
+
 
 async def auth_code(request: Request) -> Response:
     if not _origin_ok(request):
@@ -672,6 +829,9 @@ async def _gateway_lifespan(starlette_app: Any):
 app.router.lifespan_context = _gateway_lifespan
 app.add_route("/auth",auth_page,methods=["GET"])
 app.add_route("/auth/start",auth_start,methods=["POST"])
+app.add_route("/auth/qr/start",auth_qr_start,methods=["POST"])
+app.add_route("/auth/qr/status",auth_qr_status,methods=["POST"])
+app.add_route("/auth/qr/refresh",auth_qr_refresh,methods=["POST"])
 app.add_route("/auth/resend",auth_resend,methods=["POST"])
 app.add_route("/auth/code",auth_code,methods=["POST"])
 app.add_route("/auth/password",auth_password,methods=["POST"])
@@ -685,7 +845,7 @@ class SecretPathASGI:
     async def __call__(self,scope:dict[str,Any],receive:Any,send:Any)->None:
         if scope["type"]=="http":
             path=scope.get("path","")
-            if path=="/health" or path=="/mcp" or path in {"/auth","/auth/start","/auth/resend","/auth/code","/auth/password","/authorize","/token","/register","/revoke","/.well-known/oauth-authorization-server"} or path.startswith("/.well-known/oauth-protected-resource"):
+            if path=="/health" or path=="/mcp" or path in {"/auth","/auth/start","/auth/qr/start","/auth/qr/status","/auth/qr/refresh","/auth/resend","/auth/code","/auth/password","/authorize","/token","/register","/revoke","/.well-known/oauth-authorization-server"} or path.startswith("/.well-known/oauth-protected-resource"):
                 await self.inner(scope,receive,send)
                 return
             if not path.startswith(self.prefix+"/"):
