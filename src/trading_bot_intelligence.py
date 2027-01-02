@@ -6,7 +6,7 @@ from typing import Any
 
 _SIGNAL_GROUPS: dict[str, tuple[str, ...]] = {
     "market_data": (r"\b(price|prices|market|chart|ticker|ohlc|candlestick|volume|order book)\b", r"السعر|الأسعار|السوق|شمعة|حجم التداول"),
-    "signals": (r"\b(signal|signals|long|short|entry|take.?profit|stop.?loss|buy|sell)\b", r"إشارة|شراء|بيع|وقف الخسارة|جني الأرباح"),
+    "signals": (r"\b(signal|signals|long|short|entry|take.?profit|stop.?loss|buy|sell)\b", r"إشارة|إشارات|شراء|بيع|وقف الخسارة|جني الأرباح"),
     "spot_trading": (r"\b(spot|swap|exchange|convert|trade|trading)\b", r"فوري|تداول|تحويل العملات"),
     "derivatives": (r"\b(futures|perpetual|leverage|margin|liquidation|funding rate)\b", r"العقود الآجلة|رافعة|هامش|تصفية"),
     "portfolio": (r"\b(balance|wallet|portfolio|positions|open orders|pnl|profit)\b", r"الرصيد|المحفظة|المراكز|الأرباح"),
