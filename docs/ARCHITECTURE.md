@@ -37,3 +37,10 @@ Mini App inspection is read-only by default. Allowlisted click/fill operations e
 ## Upstream integration
 
 The related public repositories are pinned as Git submodules. They remain separate upstream projects, retaining their original histories and license files. Only Fire162 is imported as the Telegram runtime engine in this integration. Other sources remain references; do not start multiple user-account clients against one session.
+
+
+## Trading bot discovery foundation
+
+The unified MCP exposes `telegram_inspect_trading_bot` as a read-only composite operation. It reads the selected bot's profile and recent chat messages, then reports heuristic capability hints (market data, signals, spot/derivatives, portfolio, automation, and deposit/withdrawal vocabulary). The result is explicitly low-confidence and is not proof that a feature is implemented or trustworthy.
+
+The discovery layer does not execute trades, submit forms, request credentials, or move funds. App-specific adapters must be independently reviewed and registered behind this same MCP server; never launch a second Telethon client against the persisted owner session. No generic adapter can safely infer the transaction semantics of arbitrary third-party Telegram bots.

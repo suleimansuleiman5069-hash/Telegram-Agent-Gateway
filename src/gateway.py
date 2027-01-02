@@ -38,6 +38,7 @@ from mcp.server.auth.settings import AuthSettings, ClientRegistrationOptions, Re
 from mcp.server.auth.middleware.auth_context import get_access_token
 from oauth_provider import TelegramOAuthProvider
 from origin_security import is_same_origin
+from trading_bot_intelligence import analyze_trading_bot_surface
 
 load_dotenv()
 ROOT = Path(__file__).resolve().parents[1]
@@ -990,6 +991,30 @@ async def telegram_get_bot_info(bot_username: str) -> dict[str, Any]:
     """Read a bot profile, description and available command metadata."""
     await _require_client()
     return await telegram_service.get_bot_info(bot_username=bot_username)
+
+@mcp.tool()
+async def telegram_inspect_trading_bot(bot_username: str, message_limit: int = 30) -> dict[str, Any]:
+    """Inspect a Telegram bot's public profile and recent messages for trading-related capability hints; read-only."""
+    if not bot_username.strip() or len(bot_username) > 256 or not 1 <= message_limit <= 100:
+        raise ValueError("Invalid bot username or message_limit must be 1..100")
+    await _require_client()
+    info = await telegram_service.get_bot_info(bot_username=bot_username)
+    messages = await telegram_service.get_chat_history(bot_username=bot_username, limit=message_limit)
+    analysis = analyze_trading_bot_surface(info, messages)
+    _audit(
+        "trading_bot.inspected",
+        bot=bot_username[:120],
+        classification=analysis["classification"],
+        candidate_capabilities=analysis["candidate_capabilities"],
+    )
+    return {
+        "bot": bot_username,
+        "profile": info,
+        "recent_messages": messages,
+        "analysis": analysis,
+        "next_step": "Use the existing telegram_open_mini_app and miniapp_snapshot tools to inspect any linked Mini App. No financial action was performed.",
+    }
+
 
 @mcp.tool()
 async def telegram_get_message_context(bot_username: str, message_id: int, limit_before: int = 5, limit_after: int = 5) -> dict[str, Any]:
