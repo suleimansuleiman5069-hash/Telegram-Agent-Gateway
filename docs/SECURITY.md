@@ -20,3 +20,7 @@
 - The Docker runtime runs as a non-root user, drops Linux capabilities, and enables no-new-privileges.
 - The gateway is single-account and single-process. Do not scale replicas against the same Telegram session or SQLite volume.
 - This release is not production-ready until CI, Railway deployment, Grok OAuth, actual Telegram login, token refresh/revocation, and Mini App compatibility are verified.
+
+
+- `telegram_inspect_trading_bot` is read-only and returns low-confidence keyword hints only. It does not validate a bot operator, guarantee the presence of trading functionality, or authorize financial actions.
+- Never provide seed phrases, private keys, recovery phrases, or one-time authentication codes to a Telegram bot or Mini App. External links and credential requests must be reviewed separately.
